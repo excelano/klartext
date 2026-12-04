@@ -3,18 +3,18 @@
 A Swift package for displaying already-fetched email faithfully. It ships two
 libraries:
 
-- **Klartext** — turns a raw email body into clean, display-ready pieces: HTML
+- **Klartext**: turns a raw email body into clean, display-ready pieces: HTML
   reduced to readable text, the new message separated from quoted history,
   signatures split out, and attachments classified. Cross-platform, pure
   string and DOM work, no UI.
-- **KlartextUI** — iOS-only drop-in SwiftUI views that render a parsed body the
+- **KlartextUI**: iOS-only drop-in SwiftUI views that render a parsed body the
   way the sender intended: `EmailHTMLView` (a faithful WKWebView render, force
   light, remote content gated off by default, `cid:` inline images served on
   device) and `EmailTextView` (a native fold of visible text, quoted history,
   and signature). Depends on Klartext; built on top of it.
 
-Both are shared by two apps with deliberately different feels — **Blick** (a
-Microsoft 365 companion) and **Zirbe** (a Messages-style email client) — and are
+Both are shared by two apps with deliberately different feels, **Blick** (a
+Microsoft 365 companion) and **Zirbe** (a Messages-style email client), and are
 the common floor of email display they both stand on.
 
 ## The one rule
@@ -23,8 +23,8 @@ the common floor of email display they both stand on.
 (Microsoft Graph, IMAP/MIME), authentication, and threading stay in each app. The
 app fetches a message and hands the toolkit structured values; the toolkit returns
 clean pieces (Klartext) and drop-in views (KlartextUI). The package opens no socket
-and touches no token. KlartextUI's render blocks remote content by default — loading
-it is the consuming app's explicit opt-in — while `cid:` inline images are painted
+and touches no token. KlartextUI's render blocks remote content by default (loading
+it is the consuming app's explicit opt-in), while `cid:` inline images are painted
 from on-device bytes, introducing no new external destination.
 
 ## Public API
@@ -63,7 +63,7 @@ The full design, vocabulary, marker tables, and migration map live in
 ## Dependency and privacy
 
 One third-party dependency: [SwiftSoup](https://github.com/scinfu/SwiftSoup)
-(MIT), used only for HTML parsing and fully encapsulated — no SwiftSoup type
+(MIT), used only for HTML parsing and fully encapsulated: no SwiftSoup type
 crosses the public API, so a consumer never imports it. KlartextUI additionally
 uses WebKit and SwiftUI, both system frameworks, no third party. There is no
 network, telemetry, or off-device logging anywhere in the package; the only
