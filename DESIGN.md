@@ -449,7 +449,7 @@ breaks branded mail; injects a viewport and fits content to width; and never nav
 when a link is tapped. With no `onLink` handler the link goes to the system (Safari, Mail for
 `mailto:`, the dialer for `tel:`); with one, the view cancels the navigation and hands the handler
 an `EmailLink`, and the app decides whether and how to open it, so it can check the link first.
-A long press on a link shows no preview and no menu, because WebKit's preview loads the page and
+A long press on a link shows no link preview and no link menu, because WebKit's preview loads the page and
 its Open Link goes to Safari without the app seeing it.
 Checks on the link itself (look-alike hosts, text naming a different site, tracking parameters)
 belong in the app. Its new capability over the old view is a `cid:` scheme handler
