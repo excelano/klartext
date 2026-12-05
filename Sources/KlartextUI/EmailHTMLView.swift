@@ -65,6 +65,7 @@ public struct EmailHTMLView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = coordinator
+        webView.allowsLinkPreview = false
         // Force light: opaque white canvas in a forced-light context so plain
         // text-as-HTML can't come out dark-on-dark and a sender's own dark Web
         // View backdrop never shows through. The document declares

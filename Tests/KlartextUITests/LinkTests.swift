@@ -46,6 +46,18 @@ struct LinkTests {
         #expect(link == EmailLink(url: URL(string: "https://example.com/")!, text: ""))
     }
 
+    @Test("A long press on a link neither previews it nor offers to open it")
+    func noLinkPreview() {
+        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: EmailHTMLView.Coordinator())
+        #expect(webView.allowsLinkPreview == false)
+    }
+
+    @Test("Plain text is never turned into links")
+    func noDataDetectors() {
+        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: EmailHTMLView.Coordinator())
+        #expect(webView.configuration.dataDetectorTypes == [])
+    }
+
     @Test("The message's own scripts stay off")
     func messageScriptsOff() async throws {
         let html = #"<a id="link" href="https://example.com/">Home</a><script>document.getElementById('link').textContent = 'ran';</script>"#
