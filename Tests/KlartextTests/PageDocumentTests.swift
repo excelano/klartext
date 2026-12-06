@@ -122,9 +122,9 @@ struct PageDocumentTests {
         }
         let deep = page(505), shallow = page(5)
         let paths: [(String, (String) throws -> String)] = [
-            ("pageDocument", { try Klartext.pageDocument($0, head: head, viewport: viewport, showingImages: true) }),
-            ("rewriteAnchors", { try Klartext.rewriteAnchors(in: $0) { _ in .leave } }),
-            ("insertLink", { try Klartext.insertLink(in: $0, afterImageWithSource: "data:x", href: "https://e.example/", text: "e") }),
+            ("pageDocument", { try Klartext.pageDocument($0, head: head, viewport: viewport, showingImages: true, timeLimit: .seconds(120)) }),
+            ("rewriteAnchors", { try Klartext.rewriteAnchors(in: $0, timeLimit: .seconds(120)) { _ in .leave } }),
+            ("insertLink", { try Klartext.insertLink(in: $0, afterImageWithSource: "data:x", href: "https://e.example/", text: "e", timeLimit: .seconds(120)) }),
         ]
         for (name, path) in paths {
             var output = ""
@@ -147,26 +147,31 @@ struct PageDocumentTests {
     private static let pixelFlood = deep(12000, #"<img width="1" height="1" src="https://t.example/p.gif" srcset="https://t.example/p.gif 1x" href="https://t.example/p.gif" xlink:href="https://t.example/p.gif">"#)
     private static let chipFlood = deep(5000, #"<img src="data:x">"#)
 
-    private static func refusedInTime(_ name: String, _ limit: Duration, _ path: (Duration) throws -> String) {
+    /// The parse runs before the first check, so the bound is the parse's time
+    /// plus the limit, with a second's slack for a loaded simulator.
+    private static func refusedInTime(_ name: String, _ html: String, _ limit: Duration, _ path: (Duration) throws -> String) {
+        let parse = ContinuousClock.now
+        _ = try? SwiftSoup.parse(html)
+        let parsing = ContinuousClock.now - parse
         var thrown: Error?
         let start = ContinuousClock.now
         do { _ = try path(limit) } catch { thrown = error }
         let elapsed = ContinuousClock.now - start
-        print("\(name) refused in \(elapsed) with a limit of \(limit)")
+        print("\(name) refused in \(elapsed) with a limit of \(limit), parsing in \(parsing)")
         #expect(thrown as? RewriteError == .unreadableHTML, "\(name)")
-        #expect(elapsed < limit + .seconds(3), "\(name)")
+        #expect(elapsed < parsing + limit + .seconds(1), "\(name)")
     }
 
     @Test("A page that takes longer than the time limit is refused soon after it, on every path")
     func timeLimit() {
         let limit = Duration.milliseconds(500)
         let decide: (AnchorFacts) -> AnchorRewrite = { $0.holdsImage ? .lock : .mark(after: "e.example") }
-        Self.refusedInTime("nested links", limit) { try Klartext.rewriteAnchors(in: Self.nestedLinks, timeLimit: $0, decide) }
-        Self.refusedInTime("attribute flood", limit) { try Klartext.rewriteAnchors(in: Self.attributeFlood, timeLimit: $0, decide) }
-        Self.refusedInTime("pixels", limit) {
+        Self.refusedInTime("nested links", Self.nestedLinks, limit) { try Klartext.rewriteAnchors(in: Self.nestedLinks, timeLimit: $0, decide) }
+        Self.refusedInTime("attribute flood", Self.attributeFlood, limit) { try Klartext.rewriteAnchors(in: Self.attributeFlood, timeLimit: $0, decide) }
+        Self.refusedInTime("pixels", Self.pixelFlood, limit) {
             try Klartext.pageDocument(Self.pixelFlood, head: head, viewport: viewport, showingImages: true, timeLimit: $0)
         }
-        Self.refusedInTime("chips", limit) {
+        Self.refusedInTime("chips", Self.chipFlood, limit) {
             try Klartext.insertLink(in: Self.chipFlood, afterImageWithSource: "data:x", href: "https://e.example/", text: "e", timeLimit: $0)
         }
     }
