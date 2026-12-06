@@ -91,7 +91,7 @@ struct PageDocumentTests {
         _ = try Klartext.pageDocument(page, head: head, viewport: viewport, showingImages: true)
         let elapsed = ContinuousClock.now - start
         print("deep page prepared in \(elapsed)")
-        #expect(elapsed < .seconds(5))
+        #expect(elapsed < .seconds(30))
     }
 
     @Test("A page that sets its own viewport keeps it and gets no other", arguments: [

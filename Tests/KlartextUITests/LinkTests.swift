@@ -36,6 +36,58 @@ struct LinkTests {
         }
     }
 
+    @Test("After the page's process dies twice, the message is shown as text, and a third death loads nothing")
+    func relaunchLimit() async throws {
+        let coordinator = EmailHTMLView.Coordinator()
+        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
+        var loaded = 0
+        coordinator.onLoad = { _ in loaded += 1 }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        window.isHidden = false
+        window.addSubview(webView)
+        webView.frame = window.bounds
+        defer { window.isHidden = true }
+        coordinator.render(html: #"<p id="p">Hello <b>there</b></p>"#, allowRemoteContent: false, in: webView)
+        for expected in [1, 2, 3] {
+            if expected > 1 { webView.perform(NSSelectorFromString("_killWebContentProcess")) }
+            try await waitUntil {
+                _ = try? await webView.evaluateJavaScript("0")
+                return loaded == expected
+            }
+            #expect(loaded == expected)
+        }
+        #expect(try await flag(webView, "document.getElementById('p') === null && document.querySelector('pre').textContent.indexOf('Hello there') >= 0"))
+        webView.perform(NSSelectorFromString("_killWebContentProcess"))
+        try await Task.sleep(for: .seconds(3))
+        #expect(loaded == 3)
+        #expect(dragsAllowed(in: webView) == 0)
+    }
+
+    @Test("Drags stay off after the page's process is relaunched, and the page comes back")
+    func dragsAfterRelaunch() async throws {
+        let coordinator = EmailHTMLView.Coordinator()
+        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
+        var loaded = 0
+        coordinator.onLoad = { _ in loaded += 1 }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        window.isHidden = false
+        window.addSubview(webView)
+        webView.frame = window.bounds
+        defer { window.isHidden = true }
+        coordinator.render(html: #"<a href="https://evil.example/">link</a>"#, allowRemoteContent: false, in: webView)
+        try await waitUntil {
+            _ = try? await webView.evaluateJavaScript("0")
+            return loaded == 1
+        }
+        webView.perform(NSSelectorFromString("_killWebContentProcess"))
+        try await waitUntil {
+            _ = try? await webView.evaluateJavaScript("0")
+            return loaded == 2
+        }
+        #expect(loaded == 2)
+        #expect(dragsAllowed(in: webView) == 0)
+    }
+
     @Test("A tapped link reaches the handler with its visible text")
     func linkText() async throws {
         let link = try await tap(#"<p><a id="link" href="https://example.com/path?utm_source=x">  Visit <b>your</b>\#n  account </a></p>"#)
@@ -271,33 +323,6 @@ struct LinkTests {
         }
     }
 
-    @Test("After the page's process dies twice, the message is shown as text, and a third death loads nothing")
-    func relaunchLimit() async throws {
-        let coordinator = EmailHTMLView.Coordinator()
-        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
-        var loaded = 0
-        coordinator.onLoad = { _ in loaded += 1 }
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
-        window.isHidden = false
-        window.addSubview(webView)
-        webView.frame = window.bounds
-        defer { window.isHidden = true }
-        coordinator.render(html: #"<p id="p">Hello <b>there</b></p>"#, allowRemoteContent: false, in: webView)
-        for expected in [1, 2, 3] {
-            if expected > 1 { webView.perform(NSSelectorFromString("_killWebContentProcess")) }
-            try await waitUntil {
-                _ = try? await webView.evaluateJavaScript("0")
-                return loaded == expected
-            }
-            #expect(loaded == expected)
-        }
-        #expect(try await flag(webView, "document.getElementById('p') === null && document.querySelector('pre').textContent.indexOf('Hello there') >= 0"))
-        webView.perform(NSSelectorFromString("_killWebContentProcess"))
-        try await Task.sleep(for: .seconds(3))
-        #expect(loaded == 3)
-        #expect(dragsAllowed(in: webView) == 0)
-    }
-
     @Test("A rewritten page cannot be edited, by attribute, inline style, stylesheet or form control")
     func rewrittenPageNotEditable() async throws {
         let (webView, _, _, window) = try await windowed(try Klartext.rewriteAnchors(in: editable) { _ in .leave })
@@ -319,31 +344,6 @@ struct LinkTests {
         for id in ["e1", "e3"] {
             #expect(try await flag(webView, "document.getElementById('\(id)').isContentEditable === false"), "\(id)")
         }
-    }
-
-    @Test("Drags stay off after the page's process is relaunched, and the page comes back")
-    func dragsAfterRelaunch() async throws {
-        let coordinator = EmailHTMLView.Coordinator()
-        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
-        var loaded = 0
-        coordinator.onLoad = { _ in loaded += 1 }
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
-        window.isHidden = false
-        window.addSubview(webView)
-        webView.frame = window.bounds
-        defer { window.isHidden = true }
-        coordinator.render(html: #"<a href="https://evil.example/">link</a>"#, allowRemoteContent: false, in: webView)
-        try await waitUntil {
-            _ = try? await webView.evaluateJavaScript("0")
-            return loaded == 1
-        }
-        webView.perform(NSSelectorFromString("_killWebContentProcess"))
-        try await waitUntil {
-            _ = try? await webView.evaluateJavaScript("0")
-            return loaded == 2
-        }
-        #expect(loaded == 2)
-        #expect(dragsAllowed(in: webView) == 0)
     }
 
     @Test("Plain text is never turned into links")
