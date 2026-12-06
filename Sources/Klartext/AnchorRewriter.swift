@@ -195,6 +195,7 @@ private final class MarkWriter {
     private let body: Element
     private(set) var marked = false
     private var lastAfterDrawing: [ObjectIdentifier: Element] = [:]
+    private var scoped: Set<ObjectIdentifier> = []
 
     init(style: AnchorMarkStyle, body: Element) {
         self.style = style
@@ -248,7 +249,7 @@ private final class MarkWriter {
     private func lock(_ image: Element, index: Int) throws {
         let name = "--klartext-\(Klartext.markToken)-\(index)"
         try append("anchor-name: \(name) !important", to: image)
-        for ancestor in image.parents().array() {
+        for ancestor in image.parents().array() where scoped.insert(ObjectIdentifier(ancestor)).inserted {
             try append("anchor-scope: none !important", to: ancestor)
         }
         let size = max(1, style.badge.size)

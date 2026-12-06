@@ -515,6 +515,15 @@ struct AnchorRewriterTests {
         let cells = try document.select("td").array().map { try $0.attr("style") }
         #expect(cells == ["width:300px;font-family:Arial; anchor-scope: none !important", "anchor-scope: none !important"])
     }
+
+    @Test("An element above several locked images is scoped once")
+    func ancestorScopedOnce() throws {
+        let link = #"<a href="https://e.example/"><img src="cid:a"></a>"#
+        let document = try rewritten("<div>" + String(repeating: link, count: 3) + "</div>") { _ in .lock }
+        for element in [try #require(document.body()), try #require(document.select("div").first())] {
+            #expect(try element.attr("style") == "anchor-scope: none !important")
+        }
+    }
 }
 
 @Suite("Link after an image")
