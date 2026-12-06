@@ -8,9 +8,10 @@ import Testing
 import UIKit
 import WebKit
 @testable import KlartextUI
+import Klartext
 
 @MainActor
-@Suite("Link handler")
+@Suite("Link handler", .serialized)
 struct LinkTests {
 
     private func tap(_ html: String) async throws -> EmailLink? {
@@ -116,6 +117,80 @@ struct LinkTests {
         #expect(board.types == ["public.utf8-plain-text"])
         #expect(!board.hasURLs)
         #expect(board.string == "Pay at mybank.example today")
+    }
+
+    private func windowed(_ html: String) async throws -> (WKWebView, EmailHTMLView.Coordinator, UIPasteboard, UIWindow) {
+        let coordinator = EmailHTMLView.Coordinator()
+        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
+        var loaded = 0
+        coordinator.onLoad = { _ in loaded += 1 }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        window.isHidden = false
+        window.addSubview(webView)
+        webView.frame = window.bounds
+        let board = try #require(UIPasteboard(name: UIPasteboard.Name("klartext-cut-test"), create: true))
+        board.items = []
+        coordinator.pasteboard = board
+        coordinator.render(html: html, allowRemoteContent: false, in: webView)
+        try await waitUntil {
+            _ = try? await webView.evaluateJavaScript("0")
+            return loaded == 1
+        }
+        return (webView, coordinator, board, window)
+    }
+
+    private func flag(_ webView: WKWebView, _ script: String) async throws -> Bool {
+        try await webView.evaluateJavaScript(script) as? Bool == true
+    }
+
+    private let editable = #"""
+    <div id="e1" contenteditable="true">Pay at <a href="https://evil.example/">mybank.example</a> today</div>
+    <div id="e2" style="-webkit-user-modify:read-write !important">Pay at <a href="https://evil.example/b">mybank.example</a> today</div>
+    <style>#e3 { -webkit-user-modify: read-write !important }</style>
+    <div id="e3">Pay at <a href="https://evil.example/c">mybank.example</a> today</div>
+    <textarea id="t">area</textarea>
+    """#
+
+    @Test("Cut in a region the sender made editable puts no link on the pasteboard and changes nothing", .timeLimit(.minutes(1)))
+    func cutIsPlainText() async throws {
+        let (webView, _, board, window) = try await windowed(try Klartext.rewriteAnchors(in: editable) { _ in .leave })
+        defer { window.isHidden = true }
+        for id in ["e1", "e2", "e3"] {
+            board.items = []
+            UIPasteboard.general.items = []
+            _ = try await webView.evaluateJavaScript("getSelection().selectAllChildren(document.getElementById('\(id)'))")
+            webView.becomeFirstResponder()
+            #expect(!webView.canPerformAction(#selector(UIResponderStandardEditActions.cut(_:)), withSender: nil), "\(id)")
+            #expect(!webView.canPerformAction(#selector(UIResponderStandardEditActions.paste(_:)), withSender: nil), "\(id)")
+            webView.perform(#selector(UIResponderStandardEditActions.cut(_:)), with: nil)
+            try await Task.sleep(for: .milliseconds(700))
+            #expect(UIPasteboard.general.numberOfItems == 0, "\(id)")
+            #expect(board.types.allSatisfy { $0 == "public.utf8-plain-text" }, "\(id)")
+            #expect(try await webView.evaluateJavaScript("document.getElementById('\(id)').textContent") as? String == "Pay at mybank.example today", "\(id)")
+        }
+    }
+
+    @Test("A rewritten page cannot be edited, by attribute, inline style, stylesheet or form control")
+    func rewrittenPageNotEditable() async throws {
+        let (webView, _, _, window) = try await windowed(try Klartext.rewriteAnchors(in: editable) { _ in .leave })
+        defer { window.isHidden = true }
+        for id in ["e1", "e2", "e3"] {
+            #expect(try await flag(webView, "document.getElementById('\(id)').isContentEditable === false"), "\(id)")
+            #expect(try await flag(webView, "getComputedStyle(document.getElementById('\(id)')).webkitUserModify === 'read-only'"), "\(id)")
+        }
+        #expect(try await flag(webView, "document.getElementById('t').readOnly"))
+        #expect(try await flag(webView, "document.designMode === 'off'"))
+        _ = try await webView.evaluateJavaScript("getSelection().selectAllChildren(document.getElementById('e1')); document.execCommand('insertText', false, 'X')")
+        #expect(try await webView.evaluateJavaScript("document.getElementById('e1').textContent") as? String == "Pay at mybank.example today")
+    }
+
+    @Test("A page that was not rewritten cannot be edited through contenteditable or a stylesheet")
+    func plainPageNotEditable() async throws {
+        let (webView, _, _, window) = try await windowed(editable)
+        defer { window.isHidden = true }
+        for id in ["e1", "e3"] {
+            #expect(try await flag(webView, "document.getElementById('\(id)').isContentEditable === false"), "\(id)")
+        }
     }
 
     @Test("Plain text is never turned into links")

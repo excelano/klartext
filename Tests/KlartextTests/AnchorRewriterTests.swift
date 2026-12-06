@@ -209,6 +209,30 @@ struct AnchorRewriterTests {
         #expect(!link.hasAttr("data-klartext-text"))
     }
 
+    @Test("Nothing in a rewritten page can be edited")
+    func editingRemoved() throws {
+        let document = try rewritten(#"""
+        <div id="a" contenteditable="true">one</div>
+        <div id="b" CONTENTEDITABLE="plaintext-only">two</div>
+        <div id="c" style="-webkit-user-modify:read-write !important">three</div>
+        <div id="d" style="-webkit-user-modif\79 :read-write">four</div>
+        <div id="e" style="color:red">five</div>
+        <div id="f" style="font-family:'Arial;-webkit-user-modify:read-write">six</div>
+        <textarea id="t">seven</textarea><input id="i" value="eight">
+        """#) { _ in .leave }
+        #expect(try document.select("[contenteditable]").isEmpty())
+        let readOnly = "-webkit-user-modify: read-only !important"
+        for id in ["c", "d"] {
+            let style = try #require(try document.getElementById(id)).attr("style")
+            #expect(style.hasSuffix(readOnly), "\(id)")
+            #expect(StyleAttribute.isClosed(String(style.dropLast(readOnly.count))), "\(id)")
+        }
+        #expect(try document.getElementById("e")?.attr("style") == "color:red")
+        #expect(try document.getElementById("f")?.attr("style") == readOnly)
+        #expect(try document.getElementById("t")?.hasAttr("readonly") == true)
+        #expect(try document.getElementById("i")?.hasAttr("readonly") == true)
+    }
+
     @Test("A server-side image map cannot add the click position to a link's address")
     func ismapRemoved() throws {
         let document = try rewritten(#"<a href="https://evil.example/"><img src="cid:a" ismap></a>"#) { _ in .leave }

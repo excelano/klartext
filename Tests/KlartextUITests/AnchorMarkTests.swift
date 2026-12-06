@@ -411,6 +411,33 @@ struct AnchorMarkTests {
         #expect(page.links == [EmailLink(url: URL(string: "https://evil.example/")!, text: judged.first ?? "-")])
     }
 
+    @Test("A link on a rewritten page that holds no judged text reports none")
+    func unstampedLinkReportsNoText() async throws {
+        let page = try await marked(#"<a href="https://good.example/">good</a>"#) { _ in .leave }
+        _ = try await value(page, "var a = document.createElement('a'); a.id = 'x'; a.href = 'https://evil.example/u'; a.innerHTML = '<span style=\"display:none\">x</span>mybank.example'; document.body.appendChild(a); a.click()")
+        try await waitUntil { !page.links.isEmpty }
+        #expect(page.links == [EmailLink(url: URL(string: "https://evil.example/u")!, text: "")])
+    }
+
+    @Test("Named elements cannot shadow what the link script calls")
+    func clobberedScript() async throws {
+        var judged: [String] = []
+        let page = try await marked(#"""
+        <img name="querySelectorAll" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><img name="baseURI" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+        <a id="l" href="https://approved.example/"><form id="f"><input type="hidden" name="closest"><input type="hidden" name="getAttribute">bank.example</form></a>
+        """#) { facts in
+            judged.append(facts.text)
+            return .leave
+        }
+        _ = try await value(page, "HTMLElement.prototype.click.call(document.getElementById('f'))")
+        try await waitUntil { !page.links.isEmpty }
+        #expect(page.links == [EmailLink(url: URL(string: "https://approved.example/")!, text: judged.first ?? "-")])
+        page.links = []
+        page.coordinator.webView(page.webView, decidePolicyFor: Activation(URL(string: "https://approved.example/")!)) { _ in }
+        try await waitUntil { !page.links.isEmpty }
+        #expect(page.links.map(\.text) == [judged.first ?? "-"])
+    }
+
     @Test("A message cannot forge the text a tap reports")
     func forgedOriginalText() async throws {
         let page = try await shown(#"<a id="link" href="https://evil.example/" data-klartext-text="paypal.com">Pay</a><p id="end"></p>"#)

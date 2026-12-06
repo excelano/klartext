@@ -134,6 +134,22 @@ enum AnchorRewriter {
             try element.remove()
         }
         try document.select("plaintext").tagName("pre")
+        try document.select("[contenteditable]").removeAttr("contenteditable")
+        try document.select("textarea, input").attr("readonly", "")
+        for element in try document.select("[style]").array() {
+            let style = try element.attr("style")
+            if style.lowercased().contains("modify") || style.contains("\\") {
+                try append("-webkit-user-modify: read-only !important", to: element)
+            }
+        }
+    }
+
+    /// Appends declarations to an element's own style, dropping a sender style the
+    /// CSS tokenizer leaves open, which would swallow them.
+    static func append(_ declarations: String, to element: Element) throws {
+        let existing = try element.attr("style")
+        let kept = StyleAttribute.isClosed(existing) ? existing : ""
+        try element.attr("style", kept.trimmingCharacters(in: .whitespaces).isEmpty ? declarations : kept + "; " + declarations)
     }
 
     private static func facts(_ anchor: Element, index: Int) throws -> AnchorFacts {
@@ -261,9 +277,7 @@ private final class MarkWriter {
     }
 
     private func append(_ declarations: String, to element: Element) throws {
-        let existing = try element.attr("style")
-        let kept = StyleAttribute.isClosed(existing) ? existing : ""
-        try element.attr("style", kept.trimmingCharacters(in: .whitespaces).isEmpty ? declarations : kept + "; " + declarations)
+        try AnchorRewriter.append(declarations, to: element)
     }
 
     private var color: String { hex(style.color) }

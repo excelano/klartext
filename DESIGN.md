@@ -576,17 +576,29 @@ the app can read later: `pdf()` draws the whole page, not just what is on screen
 look at what the message showed (Zirbe reads QR codes from it). An `EmailPage` holds the web view
 weakly and hands out nothing that could change it; once the view loads another page or is gone,
 `pdf()` throws `EmailPageError.replaced`, so an app never reads one page as another.
-A long press on a link shows no link preview and no link menu, because WebKit's preview loads the page and
-its Open Link goes to Safari without the app seeing it. Nothing can be dragged out of the page: on
-iPad a dragged link or image would reach Safari or another app the same way, so the web view's drag
-interaction is switched off whenever it joins a window and after each load. A long press or a
-pointer's secondary click on a link selects its text and shows the system's text menu (Copy, with
-Look Up, Translate and Search Web on iPad), never Open or Copy Link. Share is removed from that
-menu, because it hands a selected address to another app as a link. Copying from the page puts
+
+A long press on a link shows no link preview and no link menu, because WebKit's preview loads the
+page and its Open Link goes to Safari without the app seeing it. Nothing can be dragged out of the
+page: on iPad a dragged link or image would reach Safari or another app the same way, so the web
+view's drag interaction is switched off whenever it joins a window and after each load. A
+long press or a pointer's secondary click on a link selects its text and shows the system's text
+menu (Copy, with Look Up, Translate and Search Web on iPad), never Open or Copy Link. Share is
+removed from that menu, because it hands a selected address to another app as a link.
+
+Nothing in the page can be edited, so there is no Cut, Paste or keyboard, and nothing can be
+dropped into it. A stylesheet the view adds, in a cascade layer named with the process's token,
+sets `-webkit-user-modify: read-only !important` on every element, which overrides
+`contenteditable` (WebKit applies the attribute as that property) and any sender stylesheet.
+An inline `!important` declaration still beats a layer, so on a page `rewriteAnchors` wrote, it
+also removes `contenteditable`, makes `input` and `textarea` read-only, and appends the same
+declaration to any `style` attribute that names the property or holds an escape, through the
+CSS tokenizer described above. `designMode` needs a script, and the page has none. On a page
+not rewritten, an inline declaration can still make a region editable. Copying or cutting puts
 the selection on the pasteboard as plain text and nothing else, with no URL, HTML or rich text
-item, so a copy pasted elsewhere cannot become a link that opens without the app's check: the
-view's script cancels the page's `copy` event and the coordinator writes the selection's text
-itself.
+item, on any page: the view's script cancels the page's `copy` and `cut` events and the
+coordinator writes the selection's text itself, so a copy pasted elsewhere cannot become a link
+that opens without the app's check.
+
 Checks on the link itself (look-alike hosts, text naming a different site, tracking parameters)
 belong in the app. Its new capability over the old view is a `cid:` scheme handler
 (`WKURLSchemeHandler`) that serves inline image bytes from `EmailContent.parts` on the device, so
@@ -620,14 +632,16 @@ The message's own scripts never run, forms do not submit, and each view gets a n
 store, so no cookie or storage outlives it. `allowsContentJavaScript` is off, which stops the
 page's scripts and leaves the view's own: the fit-to-width script goes through
 `evaluateJavaScript`, and the click listener that reads a tapped link's text is a user script in
-`WKContentWorld.defaultClient`, a world the page cannot see or reach. On `click` and `auxclick` the
-listener reports the anchor's `href` and its judged text (or, on a page `rewriteAnchors` did not
-write, its `innerText`) to a script message handler, and the navigation decision pairs that report
-with the activated URL. The URL decides: when the report names another address, the text is taken
-from the rewritten page's links to the activated URL if they were all judged by one text, and when
-they were not, or no link goes there, `onLink` is not called and nothing opens. A page not rewritten
-reports an empty text in that case. The package still never fetches the email itself; transport stays per app,
-as section 1 requires.
+`WKContentWorld.defaultClient`, a world the page cannot see or reach. Everything that script
+calls is taken from the DOM's prototypes when it is injected, before the page exists, so a named
+element cannot shadow it. On `click` and `auxclick` the listener reports the anchor's `href` and
+its judged text to a script message handler; a link without one reports no text on a page
+`rewriteAnchors` wrote, and its `innerText` on a page it did not. The navigation decision pairs
+that report with the activated URL. The URL decides: when the report names another address, the
+text is taken from the rewritten page's links to the activated URL if they were all judged by
+one text, and when they were not, or no link goes there, `onLink` is not called and nothing
+opens. A page not rewritten reports an empty text in that case. The package still never fetches
+the email itself; transport stays per app, as section 1 requires.
 
 ### EmailTextView
 

@@ -139,33 +139,63 @@ public struct EmailHTMLView: UIViewRepresentable {
         static let linkMessage = "klartextLink"
         static let copyMessage = "klartextCopy"
 
+        /// Reports taps and copies to the app. Everything it calls is taken from the
+        /// prototypes before the page exists, so a named element cannot shadow it.
         static let linkScript = """
         (function () {
+          var closest = Element.prototype.closest;
+          var getAttribute = Element.prototype.getAttribute;
+          var querySelectorAll = Document.prototype.querySelectorAll;
+          var forEach = Array.prototype.forEach;
+          var push = Array.prototype.push;
+          var preventDefault = Event.prototype.preventDefault;
+          var addEventListener = EventTarget.prototype.addEventListener;
+          var getter = function (type, name) { return Object.getOwnPropertyDescriptor(type.prototype, name).get; };
+          var target = getter(Event, 'target');
+          var baseURI = getter(Node, 'baseURI');
+          var textContent = getter(Node, 'textContent');
+          var innerText = getter(HTMLElement, 'innerText');
+          var anchorHref = getter(HTMLAnchorElement, 'href');
+          var svgHref = getter(SVGAElement, 'href');
+          var animVal = getter(SVGAnimatedString, 'animVal');
+          var getSelection = Document.prototype.getSelection;
+          var selectionText = Selection.prototype.toString;
+          var page = document;
+          var links = window.webkit.messageHandlers.\(linkMessage);
+          var copies = window.webkit.messageHandlers.\(copyMessage);
+          var judgedName = '\(Klartext.judgedTextAttribute)';
+
           function link(anchor) {
-            var raw = typeof anchor.href === 'string' ? anchor.href : (anchor.href ? anchor.href.animVal : anchor.getAttribute('href'));
+            var raw = anchor instanceof HTMLAnchorElement ? anchorHref.call(anchor)
+              : anchor instanceof SVGAElement ? animVal.call(svgHref.call(anchor))
+              : getAttribute.call(anchor, 'href');
             var href;
-            try { href = new URL(raw, document.baseURI).href; } catch (error) { href = raw; }
-            return { href: href, judged: anchor.getAttribute('\(Klartext.judgedTextAttribute)') };
+            try { href = new URL(raw, baseURI.call(page)).href; } catch (error) { href = raw; }
+            return { href: href, judged: getAttribute.call(anchor, judgedName) };
           }
           function report(event) {
-            var anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+            var element = target.call(event);
+            var anchor = element instanceof Element ? closest.call(element, 'a[href]') : null;
             if (!anchor) { return; }
             var found = link(anchor);
-            var shown = anchor.innerText !== undefined ? anchor.innerText : anchor.textContent;
-            window.webkit.messageHandlers.\(linkMessage).postMessage(
-              found.judged !== null ? { href: found.href, text: found.judged, judged: true } : { href: found.href, text: shown || '', judged: false });
+            var shown = anchor instanceof HTMLElement ? innerText.call(anchor) : textContent.call(anchor);
+            links.postMessage(found.judged !== null
+              ? { href: found.href, text: found.judged, judged: true }
+              : { href: found.href, text: shown || '', judged: false });
           }
-          document.addEventListener('click', report, true);
-          document.addEventListener('auxclick', report, true);
-          document.addEventListener('copy', function (event) {
-            event.preventDefault();
-            window.webkit.messageHandlers.\(copyMessage).postMessage(String(window.getSelection()));
-          }, true);
+          function copy(event) {
+            preventDefault.call(event);
+            copies.postMessage(selectionText.call(getSelection.call(page)));
+          }
+          addEventListener.call(page, 'click', report, true);
+          addEventListener.call(page, 'auxclick', report, true);
+          addEventListener.call(page, 'copy', copy, true);
+          addEventListener.call(page, 'cut', copy, true);
           window.klartextJudgedTexts = function (address) {
             var texts = [];
-            document.querySelectorAll('a[href]').forEach(function (anchor) {
+            forEach.call(querySelectorAll.call(page, 'a[href]'), function (anchor) {
               var found = link(anchor);
-              if (found.href === address) { texts.push(found.judged); }
+              if (found.href === address) { push.call(texts, found.judged); }
             });
             return texts;
           };
@@ -230,6 +260,7 @@ public struct EmailHTMLView: UIViewRepresentable {
                 // mail that supplies its own background still wins (no !important).
                 + #"<meta name="color-scheme" content="light">"#
                 + "<style>img,video{max-width:100%;height:auto;}html,body{background:#fff;}body{margin:0;-webkit-text-size-adjust:100%;}</style>"
+                + "<style>@layer klartext-\(Klartext.markToken)-page{*,*::before,*::after{-webkit-user-modify:read-only !important;user-modify:read-only !important;}}</style>"
 
             // Slip the head into the document where one belongs, or wrap a bare
             // fragment in a minimal document.
@@ -298,8 +329,19 @@ public struct EmailHTMLView: UIViewRepresentable {
                   let href = body["href"] as? String,
                   let url = URL(string: href) else { return }
             let text = body["text"] as? String ?? ""
-            let judged = body["judged"] as? Bool == true
-            tappedLink = EmailLink(url: url, text: judged ? text : text.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+            if body["judged"] as? Bool == true {
+                tappedLink = EmailLink(url: url, text: text)
+            } else if isRewritten {
+                tappedLink = EmailLink(url: url, text: "")
+            } else {
+                tappedLink = EmailLink(url: url, text: text.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+            }
+        }
+
+        /// Whether the page is one `rewriteAnchors` wrote, whose every link holds the
+        /// text it was judged by.
+        private var isRewritten: Bool {
+            lastHTML?.contains(Klartext.judgedTextAttribute) == true
         }
 
         /// The text every link to `url` was judged by, when they all agree; nil when
@@ -333,7 +375,7 @@ public struct EmailHTMLView: UIViewRepresentable {
                 }
                 if let tapped, tapped.url == url {
                     onLink(tapped)
-                } else if lastHTML?.contains(Klartext.judgedTextAttribute) == true {
+                } else if isRewritten {
                     Task { [weak webView] in
                         guard let webView, let text = await Self.judgedText(of: url, in: webView) else { return }
                         onLink(EmailLink(url: url, text: text))
