@@ -260,17 +260,6 @@ struct LinkTests {
         #expect(try await flag(webView, "document.getElementById('v').namespaceURI === 'http://www.w3.org/2000/svg'"))
     }
 
-    @Test("An image tag under an element that is an integration point only in the other namespace stays in SVG, inside its link")
-    func imageTagInForeignElement() async throws {
-        let page = #"<svg><a href="https://evil.example/"><mi><image id="i" href="data:image/gif;base64,R0lGODlhAQABAAAAACw="/></mi></a></svg>"#
-        for html in [page, try Klartext.rewriteAnchors(in: page) { _ in .leave }] {
-            let (webView, _, _, window) = try await windowed(html)
-            defer { window.isHidden = true }
-            #expect(try await flag(webView, "document.getElementById('i').namespaceURI === 'http://www.w3.org/2000/svg'"))
-            #expect(try await flag(webView, "document.getElementById('i').closest('a') !== null"))
-        }
-    }
-
     @Test("A right-to-left page still renders right to left, rewritten or not")
     func rightToLeft() async throws {
         let page = #"<html dir="rtl" lang="ar"><head></head><body><p id="p">مرحبا <a href="https://example.com/">example.com</a></p></body></html>"#

@@ -37,16 +37,17 @@ extension Klartext {
 /// Where SwiftSoup's tree of a page could differ from the one WebKit builds from
 /// SwiftSoup's output, the page is changed to the form both read the same way.
 enum PageTree {
-    private static let rawText: Set<String> = ["script", "style", "noembed", "noframes", "plaintext", "xmp"]
-    private static let svgIntegrationPoints: Set<String> = ["foreignobject", "desc", "title"]
-    private static let mathIntegrationPoints: Set<String> = ["mi", "mo", "mn", "ms", "mtext"]
-    private static let htmlEncodings: Set<String> = ["text/html", "application/xhtml+xml"]
+    private static let rawText: Set<String> = ["script", "style", "noembed", "noframes", "plaintext", "xmp", "iframe"]
+    private static let foreignRoots: Set<String> = ["svg", "math"]
+    private static let integrationPoints: Set<String> = [
+        "foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml",
+    ]
 
     /// Removes every `noscript`, whose content is markup to a parser with scripting
     /// off and text to one with it on, and which WebKit does not display. Removes a
     /// raw text element under `svg` or `math` that holds `<`, which SwiftSoup keeps
-    /// as text and WebKit reads as markup. Renames an HTML `image` to the `img`
-    /// WebKit's tree builder makes of it.
+    /// as text and WebKit reads as markup. Renames an `image` outside SVG and MathML,
+    /// or under an element named like an integration point, to `img`.
     static func align(_ document: Document) throws {
         try document.select("noscript").remove()
         for element in try document.select("svg *, math *").array()
@@ -58,24 +59,11 @@ enum PageTree {
         }
     }
 
-    /// Whether an element is parsed as HTML: outside `svg` and `math`, or inside an
-    /// HTML integration point of the SVG or MathML element that holds it.
     private static func isHTML(_ element: Element) throws -> Bool {
-        let ancestors = element.parents().array()
-        for (index, ancestor) in ancestors.enumerated() {
+        for ancestor in element.parents().array() {
             let name = ancestor.tagName().lowercased()
-            if name == "svg" || name == "math" { return false }
-            let root = ancestors[(index + 1)...].lazy.map { $0.tagName().lowercased() }.first { $0 == "svg" || $0 == "math" }
-            switch root {
-            case "svg" where svgIntegrationPoints.contains(name):
-                return true
-            case "math" where mathIntegrationPoints.contains(name):
-                return true
-            case "math" where name == "annotation-xml":
-                if htmlEncodings.contains(try ancestor.attr("encoding").lowercased()) { return true }
-            default:
-                break
-            }
+            if integrationPoints.contains(name) { return true }
+            if foreignRoots.contains(name) { return false }
         }
         return true
     }

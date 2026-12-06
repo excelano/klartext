@@ -252,8 +252,8 @@ elements that make a second document or replace this one: `iframe`, `frame`, `fr
 link's address, or a `<use>`'s reference, after the rewrite; the page's drawings show their
 first frame. It also removes what would let WebKit read the page differently from SwiftSoup:
 `usemap` on images, `shadowrootmode` on templates, and any raw text element (`style`, `script`,
-`xmp`, `noembed`, `noframes`, `plaintext`) inside SVG or MathML whose text holds a `<`, which
-WebKit would read as markup. A `plaintext` element becomes a `pre`, so it cannot turn the rest
+`xmp`, `iframe`, `noembed`, `noframes`, `plaintext`) inside SVG or MathML whose text holds a `<`,
+which WebKit would read as markup. A `plaintext` element becomes a `pre`, so it cannot turn the rest
 of the page into text. The facts are then gathered for every `<a href>`, in HTML, SVG or MathML,
 before anything changes, `decide` is asked once per link in document order, and the page is
 returned re-serialized by SwiftSoup.
@@ -607,12 +607,15 @@ string the view spliced into the sender's markup. A page SwiftSoup cannot parse 
 Before a page is written out, by `rewriteAnchors`, `insertLink` or the view, every `noscript` is
 removed with its content, which is markup to a parser with scripting off and text to one with it
 on, and which WebKit does not display, as is a raw text element inside SVG or MathML that holds a
-`<`, which WebKit reads as markup, and an `<image>` that HTML parses as HTML, outside SVG and
-MathML or inside one of their HTML integration points, becomes the `<img>` WebKit's tree builder
-makes of it. `rewriteAnchors` removes every attribute of `<html>` and `<head>` except `lang` and
-`dir` on `<html>`, which set the page's language and writing direction for right-to-left mail; a
-sender can set both on any element anyway, and the serializer escapes their values. An inline
-`!important` declaration still beats a layer, so on a page `rewriteAnchors` wrote, it also removes
+`<`, which WebKit reads as markup, and an `<image>` outside SVG and MathML becomes the `<img>`
+WebKit's tree builder makes of it. An `<image>` below an element named like an HTML integration
+point (`foreignObject`, `desc`, `title`, `mi`, `mo`, `mn`, `ms`, `mtext`, `annotation-xml`) is
+renamed too, whatever namespace that element is in, so in the few trees where WebKit keeps it an
+SVG or MathML image, a link around it reads as holding an image when WebKit's does not.
+`rewriteAnchors` removes every attribute of `<html>` and `<head>` except `lang` and `dir` on
+`<html>`, which set the page's language and writing direction for right-to-left mail; a sender can
+set both on any element anyway, and the serializer escapes their values. An inline `!important`
+declaration still beats a layer, so on a page `rewriteAnchors` wrote, it also removes
 `contenteditable`, makes `input` and `textarea` read-only, and appends the same declaration to any
 `style` attribute that names the property or holds an escape, through the CSS tokenizer described
 above. `designMode` needs a script, and the page has none. On a page not rewritten, an inline

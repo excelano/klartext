@@ -66,6 +66,8 @@ struct PageDocumentTests {
     @Test("Raw text that a parser reads as markup inside SVG or MathML cannot hide a pixel", arguments: [
         #"<svg><style><img src="https://t.example/p.gif" width="1" height="1"></style></svg>"#,
         #"<math><xmp><img src="https://t.example/p.gif" width="1" height="1"></xmp></math>"#,
+        #"<svg><iframe><img src="https://t.example/p.gif" width="1" height="1"></iframe></svg>"#,
+        #"<math><iframe><img src="https://t.example/p.gif" width="1" height="1"></iframe></math>"#,
     ])
     func foreignRawText(html: String) throws {
         let output = try Klartext.pageDocument(html, head: head, viewport: viewport, showingImages: true)
@@ -74,18 +76,22 @@ struct PageDocumentTests {
 
     @Test("An image tag is an img wherever HTML would make it one, and stays an SVG image inside SVG")
     func imageTag() throws {
-        let document = try page(#"""
-            <image id=a src=x><p><image id=b></p><svg><image id=c href=x /><foreignObject><image id=d></foreignObject></svg><math><mtext><image id=e></mtext></math>
-            <svg><mi><image id=f></mi></svg><math><desc><image id=g></desc></math><svg><annotation-xml><image id=h></annotation-xml></svg>
-            <math><annotation-xml><image id=i></annotation-xml></math><math><annotation-xml encoding="text/html"><image id=j></annotation-xml></math>
-            <math><annotation-xml encoding="APPLICATION/XHTML+XML"><image id=k></annotation-xml></math><svg><foreignObject><math><mi><svg><image id=l></svg></mi></math></foreignObject></svg>
-            """#)
-        for (id, tag) in [("a", "img"), ("b", "img"), ("c", "image"), ("d", "img"), ("e", "img"), ("f", "image"), ("g", "image"),
-                          ("h", "image"), ("i", "image"), ("j", "img"), ("k", "img"), ("l", "image")] {
+        let document = try page(#"<image id=a src=x><p><image id=b></p><svg><image id=c href=x /><foreignObject><image id=d></foreignObject></svg><math><mtext><image id=e></mtext></math>"#)
+        for (id, tag) in [("a", "img"), ("b", "img"), ("c", "image"), ("d", "img"), ("e", "img")] {
             #expect(try document.getElementById(id)?.tagName().lowercased() == tag, "\(id)")
         }
         let rewritten = try SwiftSoup.parse(Klartext.rewriteAnchors(in: "<image id=a src=x>") { _ in .leave })
         #expect(try rewritten.getElementById("a")?.tagName() == "img")
+    }
+
+    @Test("A deeply nested page with many image tags is prepared quickly")
+    func deepPage() throws {
+        let page = "<svg>" + String(repeating: "<g>", count: 2000) + String(repeating: "<image href=data:x />", count: 400)
+        let start = ContinuousClock.now
+        _ = try Klartext.pageDocument(page, head: head, viewport: viewport, showingImages: true)
+        let elapsed = ContinuousClock.now - start
+        print("deep page prepared in \(elapsed)")
+        #expect(elapsed < .seconds(5))
     }
 
     @Test("A page that sets its own viewport keeps it and gets no other", arguments: [
