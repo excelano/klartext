@@ -23,6 +23,7 @@
 
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 import Klartext
 
@@ -70,6 +71,7 @@ public struct EmailHTMLView: UIViewRepresentable {
             in: .defaultClient
         ))
         configuration.userContentController.add(coordinator, contentWorld: .defaultClient, name: Coordinator.linkMessage)
+        configuration.userContentController.add(coordinator, contentWorld: .defaultClient, name: Coordinator.copyMessage)
 
         let webView = PageWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = coordinator
@@ -125,6 +127,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         var cidHandler: CIDSchemeHandler?
         var onLink: (@MainActor (EmailLink) -> Void)?
         var onLoad: (@MainActor (EmailPage) -> Void)?
+        var pasteboard = UIPasteboard.general
 
         private var lastHTML: String?
         private var lastAllowRemote: Bool?
@@ -134,6 +137,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         private(set) var load = 0
 
         static let linkMessage = "klartextLink"
+        static let copyMessage = "klartextCopy"
 
         static let linkScript = """
         (function () {
@@ -153,6 +157,10 @@ public struct EmailHTMLView: UIViewRepresentable {
           }
           document.addEventListener('click', report, true);
           document.addEventListener('auxclick', report, true);
+          document.addEventListener('copy', function (event) {
+            event.preventDefault();
+            window.webkit.messageHandlers.\(copyMessage).postMessage(String(window.getSelection()));
+          }, true);
           window.klartextJudgedTexts = function (address) {
             var texts = [];
             document.querySelectorAll('a[href]').forEach(function (anchor) {
@@ -281,6 +289,11 @@ public struct EmailHTMLView: UIViewRepresentable {
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
+            if message.name == Self.copyMessage {
+                guard let text = message.body as? String else { return }
+                pasteboard.setItems([[UTType.utf8PlainText.identifier: text]])
+                return
+            }
             guard let body = message.body as? [String: Any],
                   let href = body["href"] as? String,
                   let url = URL(string: href) else { return }
@@ -345,6 +358,12 @@ final class PageWebView: WKWebView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         refuseDrags()
+    }
+
+    /// Share would hand a selected address to another app as a link.
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        builder.remove(menu: .share)
     }
 
     func refuseDrags() {

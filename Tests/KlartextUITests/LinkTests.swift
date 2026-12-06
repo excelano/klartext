@@ -84,6 +84,40 @@ struct LinkTests {
         #expect(dragsAllowed(in: webView) == 0)
     }
 
+    @Test("Copying from the page puts only plain text on the pasteboard, never a link", .timeLimit(.minutes(1)))
+    func copyIsPlainText() async throws {
+        let coordinator = EmailHTMLView.Coordinator()
+        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
+        var loaded = 0
+        coordinator.onLoad = { _ in loaded += 1 }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        window.isHidden = false
+        window.addSubview(webView)
+        webView.frame = window.bounds
+        coordinator.render(html: #"<p id="p">Pay at <a href="https://evil.example/">mybank.example</a> today</p>"#, allowRemoteContent: false, in: webView)
+        try await waitUntil {
+            _ = try? await webView.evaluateJavaScript("0")
+            return loaded == 1
+        }
+        _ = try await webView.evaluateJavaScript("getSelection().selectAllChildren(document.getElementById('p'))")
+        let board = try #require(UIPasteboard(name: UIPasteboard.Name("klartext-copy-test"), create: true))
+        board.items = []
+        coordinator.pasteboard = board
+        UIPasteboard.general.items = []
+        webView.becomeFirstResponder()
+        webView.perform(#selector(UIResponderStandardEditActions.copy(_:)), with: nil)
+        try await waitUntil {
+            _ = try? await webView.evaluateJavaScript("0")
+            return board.numberOfItems > 0
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(UIPasteboard.general.numberOfItems == 0)
+        #expect(board.numberOfItems == 1)
+        #expect(board.types == ["public.utf8-plain-text"])
+        #expect(!board.hasURLs)
+        #expect(board.string == "Pay at mybank.example today")
+    }
+
     @Test("Plain text is never turned into links")
     func noDataDetectors() {
         let webView = EmailHTMLView.makeWebView(parts: [], coordinator: EmailHTMLView.Coordinator())

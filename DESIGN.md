@@ -580,9 +580,13 @@ A long press on a link shows no link preview and no link menu, because WebKit's 
 its Open Link goes to Safari without the app seeing it. Nothing can be dragged out of the page: on
 iPad a dragged link or image would reach Safari or another app the same way, so the web view's drag
 interaction is switched off whenever it joins a window and after each load. A long press or a
-pointer's secondary click on a link selects its text and shows the system's text menu (Copy and
-Share, with Look Up, Translate and Search Web on iPad), never Open or Copy Link; Copy puts the
-selection on the pasteboard as rich text with its links, as copying any selection in the page does.
+pointer's secondary click on a link selects its text and shows the system's text menu (Copy, with
+Look Up, Translate and Search Web on iPad), never Open or Copy Link. Share is removed from that
+menu, because it hands a selected address to another app as a link. Copying from the page puts
+the selection on the pasteboard as plain text and nothing else, with no URL, HTML or rich text
+item, so a copy pasted elsewhere cannot become a link that opens without the app's check: the
+view's script cancels the page's `copy` event and the coordinator writes the selection's text
+itself.
 Checks on the link itself (look-alike hosts, text naming a different site, tracking parameters)
 belong in the app. Its new capability over the old view is a `cid:` scheme handler
 (`WKURLSchemeHandler`) that serves inline image bytes from `EmailContent.parts` on the device, so
