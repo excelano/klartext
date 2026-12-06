@@ -65,7 +65,8 @@ The full design, vocabulary, marker tables, and migration map live in
 ## Dependency and privacy
 
 One third-party dependency: [SwiftSoup](https://github.com/scinfu/SwiftSoup)
-(MIT), used only for HTML parsing and fully encapsulated: no SwiftSoup type
+(MIT), taken from excelano's fork, which gives each reconstructed formatting
+element its own attributes, used only for HTML parsing and fully encapsulated: no SwiftSoup type
 crosses the public API, so a consumer never imports it. KlartextUI additionally
 uses WebKit and SwiftUI, both system frameworks, no third party. There is no
 network, telemetry, or off-device logging anywhere in the package; the only
