@@ -68,24 +68,59 @@ enum PageTree {
     /// off and text to one with it on, and which WebKit does not display. Removes a
     /// raw text element under `svg` or `math` that holds `<`, which SwiftSoup keeps
     /// as text and WebKit reads as markup. Renames an `image` outside SVG and MathML,
-    /// or under an element named like an integration point, to `img`.
-    static func align(_ document: Document) throws {
+    /// or under an element named like an integration point, to `img`. Returns every
+    /// `math` element and every element under one.
+    @discardableResult
+    static func align(_ document: Document) throws -> [Element] {
         try document.select("noscript").remove()
-        for element in try document.select("svg *, math *").array()
-        where rawText.contains(element.tagName()) && AnchorRewriter.allText(element).contains("<") {
+        var found = Found()
+        collect(under: document, Context(), into: &found)
+        for element in found.foreignRawText {
             try element.remove()
         }
-        for image in try document.select("image").array() where try isHTML(image) {
+        for image in found.htmlImages {
             try image.tagName("img")
         }
+        return found.math
     }
 
-    private static func isHTML(_ element: Element) throws -> Bool {
-        for ancestor in element.parents().array() {
-            let name = ancestor.tagName().lowercased()
-            if integrationPoints.contains(name) { return true }
-            if foreignRoots.contains(name) { return false }
+    private struct Context {
+        var inDrawing = false
+        var inMath = false
+        var imageIsHTML = true
+    }
+
+    private struct Found {
+        var foreignRawText: [Element] = []
+        var htmlImages: [Element] = []
+        var math: [Element] = []
+    }
+
+    /// One walk down the page, in document order, that knows at each element whether
+    /// an `svg` or `math` is above it, whether it is in MathML, and whether an `image`
+    /// there is HTML, so its cost grows with the number of elements alone.
+    private static func collect(under parent: Element, _ context: Context, into found: inout Found) {
+        for child in parent.children() {
+            let name = child.tagName().lowercased()
+            if context.inDrawing, rawText.contains(child.tagName()), AnchorRewriter.allText(child).contains("<") {
+                found.foreignRawText.append(child)
+            }
+            if name == "image", context.imageIsHTML {
+                found.htmlImages.append(child)
+            }
+            let inMath = context.inMath || name == "math"
+            if inMath {
+                found.math.append(child)
+            }
+            var below = context
+            below.inDrawing = context.inDrawing || foreignRoots.contains(name)
+            below.inMath = inMath
+            if integrationPoints.contains(name) {
+                below.imageIsHTML = true
+            } else if foreignRoots.contains(name) {
+                below.imageIsHTML = false
+            }
+            collect(under: child, below, into: &found)
         }
-        return true
     }
 }

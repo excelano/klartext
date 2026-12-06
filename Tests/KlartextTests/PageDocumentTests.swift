@@ -112,6 +112,30 @@ struct PageDocumentTests {
         }
     }
 
+    @Test("A large page takes about as long under a deep wrapper as under a shallow one", arguments: [
+        ("<math>", "<mrow>", "<mi/>"),
+        ("<svg>", "<g>", "<image href=data:x />"),
+    ])
+    func wideUnderDeep(root: String, wrapper: String, item: String) {
+        func page(_ depth: Int) -> String {
+            root + String(repeating: wrapper, count: depth) + String(repeating: item, count: 30000)
+        }
+        let deep = page(505), shallow = page(5)
+        let paths: [(String, (String) throws -> String)] = [
+            ("pageDocument", { try Klartext.pageDocument($0, head: head, viewport: viewport, showingImages: true) }),
+            ("rewriteAnchors", { try Klartext.rewriteAnchors(in: $0) { _ in .leave } }),
+            ("insertLink", { try Klartext.insertLink(in: $0, afterImageWithSource: "data:x", href: "https://e.example/", text: "e") }),
+        ]
+        for (name, path) in paths {
+            var output = ""
+            let deepTime = timed { output = try path(deep) }
+            let shallowTime = timed { _ = try path(shallow) }
+            print("\(name) prepared a page \(deep.utf8.count) bytes long in \(deepTime), \(shallowTime) when shallow")
+            #expect(!output.isEmpty, "\(name)")
+            #expect(deepTime < shallowTime * 3, "\(name)")
+        }
+    }
+
     @Test("A page as deep as WebKit builds is prepared", arguments: [500, 508])
     func deepEnough(levels: Int) throws {
         let html = String(repeating: "<div>", count: levels) + #"<p id="deep"><a href="https://e.example/">e</a></p>"#

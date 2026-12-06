@@ -116,7 +116,7 @@ enum AnchorRewriter {
                 try element.removeAttr(attribute.getKey())
             }
         }
-        try PageTree.align(document)
+        let math = try PageTree.align(document)
         try document.select(secondDocuments).remove()
         for element in try document.getAllElements().array() where animations.contains(element.tagName().lowercased()) {
             try element.remove()
@@ -128,18 +128,21 @@ enum AnchorRewriter {
         }
         try document.select("img[usemap]").removeAttr("usemap")
         try document.select("img[ismap]").removeAttr("ismap")
-        try document.select("area").removeAttr("href")
-        try document.select("template").removeAttr("shadowrootmode").removeAttr("shadowroot")
-        for element in try document.select("math, math *").array() where element.tagName() != "a" {
+        try document.select("area[href]").removeAttr("href")
+        try document.select("template[shadowrootmode], template[shadowroot]").removeAttr("shadowrootmode").removeAttr("shadowroot")
+        for element in math where element.tagName() != "a" && element.hasAttr("href") {
             try element.removeAttr("href")
         }
         for anchor in try document.select("a").array() {
             if !anchor.hasAttr("href"), anchor.hasAttr("xlink:href") {
                 try anchor.attr("href", anchor.attr("xlink:href"))
             }
-            try anchor.removeAttr("xlink:href")
-            if anchor.hasAttr("href") {
-                try anchor.attr("href", followed(anchor.attr("href")))
+            if anchor.hasAttr("xlink:href") {
+                try anchor.removeAttr("xlink:href")
+            }
+            let href = try anchor.attr("href")
+            if anchor.hasAttr("href"), followed(href) != href {
+                try anchor.attr("href", followed(href))
             }
         }
         try document.select("plaintext").tagName("pre")
