@@ -75,6 +75,30 @@ struct PageTests {
         #expect(try await webView.evaluateJavaScript("document.getElementById('newest') !== null") as? Bool == true)
     }
 
+    @Test("A page shown as text never takes the place of a newer page")
+    func textLosesToNewer() async throws {
+        let (webView, coordinator, loads) = view()
+        coordinator.compileRules = { identifier, rules, done in
+            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: rules) { list, _ in
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(300))
+                    done(list)
+                }
+            }
+        }
+        let refused = String(repeating: "<div>", count: 600) + "<p>Older message</p>"
+        let pixel = #"<img width="1" height="1" src="https://t.example/p.gif" srcset="https://t.example/p.gif 1x">"#
+        let newer = "<p>Newest message</p>" + String(repeating: "<div>", count: 505) + String(repeating: pixel, count: 3000)
+        coordinator.render(html: refused, allowRemoteContent: false, in: webView)
+        try await Task.sleep(for: .milliseconds(100))
+        coordinator.render(html: newer, allowRemoteContent: true, in: webView)
+        try await Task.sleep(for: .seconds(4))
+        try await waitUntil(webView) { !loads.pages.isEmpty }
+        let text = try await webView.evaluateJavaScript("document.body.innerText") as? String ?? ""
+        #expect(text.contains("Newest message"))
+        #expect(!text.contains("Older message"))
+    }
+
     @Test("A page that has been replaced can no longer be read, and the new one is handed over")
     func replacedPage() async throws {
         let (webView, coordinator, loads) = view()

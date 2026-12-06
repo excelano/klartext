@@ -150,6 +150,14 @@ public struct EmailHTMLView: UIViewRepresentable {
         private var terminations = 0
         private var preparing = 0
 
+        /// Compiles the content rules a page loads under; tests can delay it.
+        var compileRules: (_ identifier: String, _ rules: String, _ done: @escaping (WKContentRuleList?) -> Void) -> Void = {
+            identifier, rules, done in
+            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: rules) { list, _ in
+                done(list)
+            }
+        }
+
         static let linkMessage = "klartextLink"
         static let copyMessage = "klartextCopy"
 
@@ -242,25 +250,24 @@ public struct EmailHTMLView: UIViewRepresentable {
                     Self.prepared(html, allowRemoteContent: allowRemoteContent)
                 }.value
                 guard let webView, ticket == self.preparing else { return }
-                self.show(document, html: html, allowRemoteContent: allowRemoteContent, in: webView)
+                self.show(document, html: html, allowRemoteContent: allowRemoteContent, ticket: ticket, in: webView)
             }
         }
 
         /// Loads a prepared page under the content rules for remote images, or the
-        /// message as text when it could not be prepared.
-        private func show(_ document: String?, html: String, allowRemoteContent: Bool, in webView: WKWebView) {
+        /// message as text when it could not be prepared, unless a newer render took
+        /// over while the rules compiled.
+        private func show(_ document: String?, html: String, allowRemoteContent: Bool, ticket: Int, in webView: WKWebView) {
             let controller = webView.configuration.userContentController
             controller.removeAllContentRuleLists()
 
             let identifier = allowRemoteContent ? "klartext-remote-images" : "klartext-block-remote"
             let rules = "[" + Self.blockAllRules
                 + (allowRemoteContent ? "," + Self.remoteImagesRule : "") + "]"
-            WKContentRuleListStore.default().compileContentRuleList(
-                forIdentifier: identifier,
-                encodedContentRuleList: rules
-            ) { ruleList, _ in
+            compileRules(identifier, rules) { ruleList in
+                guard ticket == self.preparing else { return }
                 guard let ruleList, let document else {
-                    self.showText(of: html, in: webView)
+                    self.showText(of: html, ticket: ticket, in: webView)
                     return
                 }
                 self.load += 1
@@ -269,10 +276,9 @@ public struct EmailHTMLView: UIViewRepresentable {
             }
         }
 
-        /// Loads the message as text, read from its HTML off the main thread.
-        private func showText(of html: String, in webView: WKWebView) {
-            preparing += 1
-            let ticket = preparing
+        /// Loads the message as text, read from its HTML off the main thread, for the
+        /// render `ticket` belongs to; a newer render wins.
+        private func showText(of html: String, ticket: Int, in webView: WKWebView) {
             Task { [weak webView] in
                 let text = await Task.detached(priority: .userInitiated) {
                     EmailHTMLView.textDocument(Klartext.plainText(fromHTML: html))
@@ -370,7 +376,8 @@ public struct EmailHTMLView: UIViewRepresentable {
                 render(html: html, allowRemoteContent: allowRemoteContent, identity: lastIdentity, in: webView)
                 terminations = 1
             case 2:
-                showText(of: html, in: webView)
+                preparing += 1
+                showText(of: html, ticket: preparing, in: webView)
             default:
                 break
             }
