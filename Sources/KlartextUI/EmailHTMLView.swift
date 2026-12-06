@@ -136,6 +136,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         private var tappedLink: EmailLink?
         private(set) var load = 0
         private(set) var navigation: WKNavigation?
+        private var terminations = 0
 
         static let linkMessage = "klartextLink"
         static let copyMessage = "klartextCopy"
@@ -220,6 +221,7 @@ public struct EmailHTMLView: UIViewRepresentable {
             lastHTML = html
             lastAllowRemote = allowRemoteContent
             lastIdentity = identity
+            terminations = 0
 
             let document = Self.prepared(html, allowRemoteContent: allowRemoteContent)
             let controller = webView.configuration.userContentController
@@ -314,12 +316,23 @@ public struct EmailHTMLView: UIViewRepresentable {
         }
 
         /// WebKit rebuilds the page's interactions, drag included, when its process
-        /// is relaunched, and shows nothing until the page is loaded again.
+        /// is relaunched, and shows nothing until the page is loaded again. A page
+        /// that keeps killing its process is loaded again once, then shown as text.
         public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             (webView as? PageWebView)?.refuseDrags()
             guard let html = lastHTML, let allowRemoteContent = lastAllowRemote else { return }
-            lastHTML = nil
-            render(html: html, allowRemoteContent: allowRemoteContent, identity: lastIdentity, in: webView)
+            terminations += 1
+            switch terminations {
+            case 1:
+                lastHTML = nil
+                render(html: html, allowRemoteContent: allowRemoteContent, identity: lastIdentity, in: webView)
+                terminations = 1
+            case 2:
+                load += 1
+                navigation = webView.loadHTMLString(EmailHTMLView.textDocument(Klartext.plainText(fromHTML: html)), baseURL: nil)
+            default:
+                break
+            }
         }
 
         public func userContentController(

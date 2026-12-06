@@ -584,7 +584,8 @@ A long press on a link shows no link preview and no link menu, because WebKit's 
 page and its Open Link goes to Safari without the app seeing it. Nothing can be dragged out of the
 page: on iPad a dragged link or image would reach Safari or another app the same way, so the web
 view's drag interaction is switched off whenever it joins a window, when a navigation commits,
-after each load, and when the page's process is relaunched, which also loads the page again. A
+after each load, and when the page's process is relaunched. A page whose process dies is loaded
+again once; if it dies again the message is shown as text, and after that nothing is loaded. A
 long press or a pointer's secondary click on a link selects its text and shows the system's text
 menu (Copy, with Look Up, Translate and Search Web on iPad), never Open or Copy Link. Share is
 removed from that menu, because it hands a selected address to another app as a link.

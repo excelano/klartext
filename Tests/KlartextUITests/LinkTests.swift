@@ -204,6 +204,33 @@ struct LinkTests {
         }
     }
 
+    @Test("After the page's process dies twice, the message is shown as text, and a third death loads nothing")
+    func relaunchLimit() async throws {
+        let coordinator = EmailHTMLView.Coordinator()
+        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
+        var loaded = 0
+        coordinator.onLoad = { _ in loaded += 1 }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        window.isHidden = false
+        window.addSubview(webView)
+        webView.frame = window.bounds
+        defer { window.isHidden = true }
+        coordinator.render(html: #"<p id="p">Hello <b>there</b></p>"#, allowRemoteContent: false, in: webView)
+        for expected in [1, 2, 3] {
+            if expected > 1 { webView.perform(NSSelectorFromString("_killWebContentProcess")) }
+            try await waitUntil {
+                _ = try? await webView.evaluateJavaScript("0")
+                return loaded == expected
+            }
+            #expect(loaded == expected)
+        }
+        #expect(try await flag(webView, "document.getElementById('p') === null && document.querySelector('pre').textContent.indexOf('Hello there') >= 0"))
+        webView.perform(NSSelectorFromString("_killWebContentProcess"))
+        try await Task.sleep(for: .seconds(3))
+        #expect(loaded == 3)
+        #expect(dragsAllowed(in: webView) == 0)
+    }
+
     @Test("A rewritten page cannot be edited, by attribute, inline style, stylesheet or form control")
     func rewrittenPageNotEditable() async throws {
         let (webView, _, _, window) = try await windowed(try Klartext.rewriteAnchors(in: editable) { _ in .leave })
