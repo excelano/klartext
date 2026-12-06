@@ -261,7 +261,7 @@ private final class MarkWriter {
 
     private func append(_ declarations: String, to element: Element) throws {
         let existing = try element.attr("style")
-        let kept = existing + CSSDeclarations.closing(existing)
+        let kept = StyleAttribute.isClosed(existing) ? existing : ""
         try element.attr("style", kept.trimmingCharacters(in: .whitespaces).isEmpty ? declarations : kept + "; " + declarations)
     }
 
@@ -332,45 +332,5 @@ private final class MarkWriter {
 
     private func hex(_ value: UInt32) -> String {
         String(format: "#%06X", value & 0xFFFFFF)
-    }
-}
-
-private enum CSSDeclarations {
-    static func closing(_ css: String) -> String {
-        var closers: [Character] = []
-        var quote: Character?
-        var inComment = false
-        var characters = Array(css)[...]
-        while let character = characters.popFirst() {
-            if inComment {
-                if character == "*", characters.first == "/" {
-                    characters.removeFirst()
-                    inComment = false
-                }
-                continue
-            }
-            if character == "\\" {
-                if characters.popFirst() == nil { return "\n" + (quote.map(String.init) ?? "") + String(closers.reversed()) }
-                continue
-            }
-            if let open = quote {
-                if character == open || character.isNewline { quote = nil }
-                continue
-            }
-            switch character {
-            case "\"", "'": quote = character
-            case "/" where characters.first == "*":
-                characters.removeFirst()
-                inComment = true
-            case "(": closers.append(")")
-            case "[": closers.append("]")
-            case "{": closers.append("}")
-            case ")", "]", "}":
-                if closers.last == character { closers.removeLast() }
-            default: break
-            }
-        }
-        if inComment { return "*/" }
-        return (quote.map(String.init) ?? "") + String(closers.reversed())
     }
 }

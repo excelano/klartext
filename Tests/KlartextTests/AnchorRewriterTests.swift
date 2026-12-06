@@ -252,19 +252,27 @@ struct AnchorRewriterTests {
         #expect(try document.select("#own").first()?.attr("style") == "color:#0000ee")
     }
 
-    @Test("A sender style left open is closed as the end of the attribute would close it, then the mark follows")
-    func unbalancedSenderStyle() throws {
-        for (open, closed) in [
-            (#"color:#00f;content:""#, #"color:#00f;content:"""#), ("color:#00f;background:url(x", "color:#00f;background:url(x)"),
-            ("color:#00f/*", "color:#00f/**/"), (#"color:#00f\"#, "color:#00f\\\n"), ("color:#00f;{", "color:#00f;{}"),
-            (#"width:9px;b:f("a"#, #"width:9px;b:f("a")"#),
-        ] {
-            let document = try rewritten("<a href=\"https://e.example/\" style='\(open)'>Go</a>") { _ in .mark(after: nil) }
-            let style = try #require(try document.select("a").first()).attr("style")
-            #expect(style.hasPrefix(closed + "; color: #C62828 !important"), "\(open): \(style)")
+    @Test("A sender style the CSS tokenizer leaves open is dropped, and a closed one is kept before the mark")
+    func senderStyles() throws {
+        for (style, kept) in SenderStyles.open.map({ ($0, false) }) + SenderStyles.closed.map({ ($0, true) }) {
+            let document = try rewritten("<a href=\"https://e.example/\" style=\"\(SenderStyles.attribute(style))\">Go</a>") { _ in .mark(after: nil) }
+            let written = try #require(try document.select("a").first()).attr("style")
+            let sender = try #require(written.components(separatedBy: "color: #C62828 !important").first)
+            let scalars = style.unicodeScalars.map { String($0.value, radix: 16) }
+            #expect(StyleAttribute.isClosed(sender), "\(scalars): \(written)")
+            #expect(written.contains("font-weight: bold !important"), "\(scalars)")
+            #expect((sender == style + "; ") == kept, "\(scalars): \(written)")
         }
-        let document = try rewritten(#"<a href="https://e.example/" style="color:#00f;content:'a;b'">Go</a>"#) { _ in .mark(after: nil) }
-        #expect(try document.select("a").first()?.attr("style").hasPrefix("color:#00f;content:'a;b';") == true)
+    }
+
+    @Test("The tokenizer reads a style as CSS Syntax 3 does, scalar by scalar")
+    func tokenizer() {
+        for open in ["a:\"\u{301}", "a:/*\u{301}", "a:'\u{200D}", "a:\"x\u{2028}", "a:\"x\u{85}", "a:\"x\u{0B}", #"a:\75 rl(x"#, "a:5px;@media x {", "a:([)", "a:\\", #"a:"\"#, "a:url(x\\", "a:url( x y", "a:f(\"a\"\r\n"] {
+            #expect(!StyleAttribute.isClosed(open), "\(open)")
+        }
+        for closed in ["", "a:b", "a:5url(x)", "a:\"x\ny", "a:'b'\u{0C}", "a:url(  x  )", "a:url( \"x\" )", "a:-->", "a:#url(x)", "a:\\\ny"] {
+            #expect(StyleAttribute.isClosed(closed), "\(closed)")
+        }
     }
 
     @Test("A mailto link and an odd scheme reach the caller raw, and a page holding them still rewrites")
@@ -415,10 +423,11 @@ struct AnchorRewriterTests {
         #expect(try document.select("math mn").count == 1)
     }
 
-    @Test("A locked image's ancestors keep an open sender style, closed, before the anchor scope")
+    @Test("A locked image's ancestors keep a closed sender style and lose one the tokenizer leaves open")
     func ancestorStyleKept() throws {
-        let document = try rewritten(#"<table><tr><td style="width:300px;font-family:'Arial"><a href="https://e.example/"><img src="cid:a"></a></td></tr></table>"#) { _ in .lock }
-        #expect(try document.select("td").first()?.attr("style") == "width:300px;font-family:'Arial'; anchor-scope: none !important")
+        let document = try rewritten(#"<table><tr><td style="width:300px;font-family:Arial"><a href="https://e.example/"><img src="cid:a"></a></td><td style="width:300px;font-family:'Arial"><a href="https://e.example/"><img src="cid:a"></a></td></tr></table>"#) { _ in .lock }
+        let cells = try document.select("td").array().map { try $0.attr("style") }
+        #expect(cells == ["width:300px;font-family:Arial; anchor-scope: none !important", "anchor-scope: none !important"])
     }
 }
 
@@ -517,5 +526,24 @@ struct InsertLinkTests {
         let output = try Klartext.rewriteAnchors(in: inserted) { seen.append($0); return .mark(after: nil) }
         #expect(seen == [AnchorFacts(index: 0, href: "https://pay-portal.example/q", text: "pay-portal.example", holdsElement: false, holdsImage: false)])
         #expect(try chips(output).first?.attr(Klartext.markAttribute) == "link")
+    }
+}
+
+enum SenderStyles {
+    static let open = [
+        #"color:#00f;content:""#, "color:#00f;background:url(x", "color:#00f/*", #"color:#00f\"#, "color:#00f;{",
+        #"width:9px;b:f("a"#, "color:#00f;background:f(/*", "color:#00f;{/*", "color:#00f;background:url(x/*",
+        "color:#00f;content:\"\u{301}", "color:#00f;/*\u{301}", "color:#00f;content:'\u{200D}",
+        "color:#00f;content:\"a\u{2028}", "color:#00f;content:\"a\u{2029}", "color:#00f;content:\"a\u{85}",
+        "color:#00f;content:\"a\u{0B}",
+    ]
+
+    static let closed = [
+        "color:#00f;content:'a;b'", #"color:#00f;background:url(x"a)b"#, "color:#00f;background:url(x'a)b",
+        "width:300px;font-family:Arial",
+    ]
+
+    static func attribute(_ style: String) -> String {
+        style.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&#34;")
     }
 }

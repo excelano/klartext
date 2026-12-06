@@ -201,8 +201,8 @@ Zirbe's attachment list correct rather than approximately right.
 
 ### Marking links
 
-An app that judges links can have the page show its verdict before the first paint. The
-judgment stays in the app; Klartext does the DOM work and returns HTML for `EmailHTMLView`.
+An app that judges links can have the page show its verdict before the first paint. The judgment
+stays in the app; Klartext does the DOM work and returns HTML for `EmailHTMLView`.
 
 ```swift
 public struct AnchorFacts: Sendable, Equatable {
@@ -239,40 +239,43 @@ public extension Klartext {
     ) throws -> String
 }
 ```
-
 `rewriteAnchors` first makes the page one whose every followable link it can see, with the
-address WebKit will follow. It removes `<base>`, so no relative address resolves anywhere; writes
-each `<a>`'s `href` the way the URL parser reads it, without tab, line feed or carriage return
-and without control characters or spaces at either end; turns an SVG link's `xlink:href` into
-`href`; drops `href` from `<area>` and from MathML elements other than `<a>`; and removes
+address WebKit will follow. It removes `<base>`, so no relative address resolves anywhere;
+writes each `<a>`'s `href` the way the URL parser reads it, without tab, line feed or carriage
+return and without control characters or spaces at either end; turns an SVG link's `xlink:href`
+into `href`; drops `href` from `<area>` and from MathML elements other than `<a>`; and removes
 elements that make a second document or replace this one: `iframe`, `frame`, `frameset`,
 `object`, `embed`, `applet`, `portal`, `fencedframe`, `meta` with `http-equiv`, and an SVG
 `<use>` that refers outside the page. SVG animation elements (`set`, `animate`, `animateMotion`,
-`animateTransform`, `animateColor`, `discard`) are removed, since an animation can change a link's
-address, or a `<use>`'s reference, after the rewrite; the page's drawings show their first frame. It also removes what would let WebKit read the page
-differently from SwiftSoup: `usemap` on images, `shadowrootmode` on templates, and any raw text
-element (`style`, `script`, `xmp`, `noembed`, `noframes`, `plaintext`) inside SVG or MathML whose
-text holds a `<`, which WebKit would read as markup. A `plaintext` element becomes a `pre`, so it
-cannot turn the rest of the page into text. The facts are then gathered for every `<a href>`, in
-HTML, SVG or MathML, before anything changes, `decide` is asked once per link in document order,
-and the page is returned re-serialized by SwiftSoup.
+`animateTransform`, `animateColor`, `discard`) are removed, since an animation can change a
+link's address, or a `<use>`'s reference, after the rewrite; the page's drawings show their
+first frame. It also removes what would let WebKit read the page differently from SwiftSoup:
+`usemap` on images, `shadowrootmode` on templates, and any raw text element (`style`, `script`,
+`xmp`, `noembed`, `noframes`, `plaintext`) inside SVG or MathML whose text holds a `<`, which
+WebKit would read as markup. A `plaintext` element becomes a `pre`, so it cannot turn the rest
+of the page into text. The facts are then gathered for every `<a href>`, in HTML, SVG or MathML,
+before anything changes, `decide` is asked once per link in document order, and the page is
+returned re-serialized by SwiftSoup.
 
 A marked link and every element inside it get the mark colour as `color`,
 `-webkit-text-fill-color` and `fill`, bold weight, and resets for what would repaint, hide or
 add to its text (`-webkit-text-stroke`, `text-shadow`, `filter`, `mix-blend-mode`,
 `-webkit-text-security`, `font-size-adjust`, `list-style`, `content`); the link itself gets
 `overflow: visible` and `text-overflow: clip`. All are inline `!important` declarations appended
-to the element's own `style`. A sender's `style` left open (an unclosed string, comment or
-bracket, or a trailing backslash) would swallow what follows it, so it is first closed the way
-the end of the attribute would close it, and the sender's declarations keep their effect. The text after a link is a `<span>` placed right after it, or after the
-outermost `<svg>` or `<math>` for a link inside a drawing or a formula, styled the same way and pinned to stay inline,
-visible, unmoved, left to right, unbroken and at least `afterMinimumSize` pixels, with no
-background of its own. Inline declarations cannot reach pseudo-elements, so a marked page also
-gets a stylesheet, first in `<head>`, whose rules sit in a cascade layer named with the process's
-random token: a layer declared first wins over every other `!important` rule a sender writes,
-layered or not, whatever its specificity. It gives first letters, first lines and placeholders
-the mark colour, removes generated content and list markers from the marks, and sets
-`anchor-scope: none` everywhere.
+to the element's own `style`. Before anything is appended, the sender's `style` is read by a CSS
+Syntax Level 3 tokenizer, over Unicode scalars, with newlines only LF, CR and FF; if it ends
+inside a string, comment, url, function or block, or on an escape, it would swallow what
+follows, so it is dropped from that element, and a well-formed one is kept with the appended
+declarations after it. The same holds for the `anchor-name` on a locked image and the
+`anchor-scope` on its ancestors. The text after a link is a `<span>` placed right after it, or
+after the outermost `<svg>` or `<math>` for a link inside a drawing or a formula, styled the
+same way and pinned to stay inline, visible, unmoved, left to right, unbroken and at least
+`afterMinimumSize` pixels, with no background of its own. Inline declarations cannot reach
+pseudo-elements, so a marked page also gets a stylesheet, first in `<head>`, whose rules sit in
+a cascade layer named with the process's random token: a layer declared first wins over every
+other `!important` rule a sender writes, layered or not, whatever its specificity. It gives
+first letters, first lines and placeholders the mark colour, removes generated content and list
+markers from the marks, and sets `anchor-scope: none` everywhere.
 
 These declarations hold on the marks themselves. An element around a link can still filter,
 scale, transform, clip, cover or fade it, or give it a background of the mark colour, and no
@@ -282,17 +285,17 @@ A lock badge is a `<span>` at the end of `<body>`, drawn as a padlock in the bad
 to the image by CSS anchor positioning (the image gets an inline `anchor-name`, and each of its
 ancestors `anchor-scope: none`) so it sits on the image's top left corner at any width without
 changing the layout. Its inline declarations reset what would hide, shrink, clip, mask, cover or
-blend it. When the image has no box, as with `display: none`, the badge falls back to a place far
-above the page and is not seen. Taps pass through it to the link. Anchor positioning ignores
+blend it. When the image has no box, as with `display: none`, the badge falls back to a place
+far above the page and is not seen. Taps pass through it to the link. Anchor positioning ignores
 transforms, so an image moved by a transform on an element around it leaves its badge where the
 image would have been. On a system without CSS anchor positioning the badge sits at the end of
 the page.
 
 Every mark is named by an attribute whose name holds the process's random token. Before marking,
 `rewriteAnchors` removes every `data-klartext-*` attribute a sender wrote, so a message can
-neither forge a mark nor reach one with a selector. `replaceText` keeps the link's former text in
-a token-named attribute, and `EmailHTMLView` reports that text on a tap. For an SVG link the tap
-reports the address its `href` holds and its text content.
+neither forge a mark nor reach one with a selector. `replaceText` keeps the link's former text
+in a token-named attribute, and `EmailHTMLView` reports that text on a tap. For an SVG or MathML
+link the tap reports the address its `href` holds and its text content.
 
 `insertLink` adds `⧉ ` and a link after every image whose `src`, trimmed, matches `source`,
 inside a block `<span>`. An image inside a link gets the chip after its outermost link, and

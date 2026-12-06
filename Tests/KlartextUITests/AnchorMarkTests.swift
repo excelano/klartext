@@ -103,11 +103,22 @@ struct AnchorMarkTests {
         #expect(try await string(page, "return getComputedStyle(document.querySelector('[\(mark)=host]')).color") == red)
     }
 
-    @Test("A sender style left open cannot swallow the mark")
-    func unbalancedSenderStyle() async throws {
-        for open in [#"color:#00f;content:""#, "color:#00f;background:url(x", "color:#00f/*", #"color:#00f\"#, "color:#00f;{", #"color:#00f;b:f("a"#] {
-            let page = try await marked("<a id=\"link\" href=\"https://evil.example/\" style='\(open)'>Go</a>") { _ in .mark(after: nil) }
-            #expect(try await string(page, "return getComputedStyle(document.getElementById('link')).color") == red, "\(open)")
+    @Test("No sender style, open or closed, swallows the mark")
+    func senderStyles() async throws {
+        let open = [
+            #"color:#00f;content:""#, "color:#00f;background:url(x", "color:#00f/*", #"color:#00f\"#, "color:#00f;{",
+            #"color:#00f;b:f("a"#, "color:#00f;background:f(/*", "color:#00f;{/*", "color:#00f;background:url(x/*",
+            "color:#00f;content:\"\u{301}", "color:#00f;/*\u{301}", "color:#00f;content:'\u{200D}",
+            "color:#00f;content:\"a\u{2028}", "color:#00f;content:\"a\u{2029}", "color:#00f;content:\"a\u{85}",
+            "color:#00f;content:\"a\u{0B}",
+        ]
+        let closed = ["color:#00f;content:'a;b'", #"color:#00f;background:url(x"a)b"#, "color:#00f;background:url(x'a)b"]
+        for style in open + closed {
+            let attribute = style.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&#34;")
+            let page = try await marked("<a id=\"link\" href=\"https://evil.example/\" style=\"\(attribute)\">Go</a>") { _ in .mark(after: nil) }
+            let scalars = style.unicodeScalars.map { String($0.value, radix: 16) }
+            #expect(try await string(page, "return getComputedStyle(document.getElementById('link')).color") == red, "\(scalars)")
+            #expect(try await string(page, "return getComputedStyle(document.getElementById('link')).fontWeight") == "700", "\(scalars)")
         }
     }
 
@@ -312,10 +323,19 @@ struct AnchorMarkTests {
         #expect(try await string(page, "return document.querySelector('[\(mark)=host]').previousElementSibling.localName") == "math")
     }
 
-    @Test("A locked image's table cell keeps the width its open sender style gives it")
+    @Test("A locked image's table cell keeps the width its sender style gives it")
     func ancestorLayoutKept() async throws {
-        let page = try await marked(#"<table><tr><td id="cell" style="width:300px;font-family:'Arial"><a href="https://e.example/"><img src="\#(image)" width="40" height="40"></a></td></tr></table>"#) { _ in .lock }
+        let page = try await marked(#"<table><tr><td id="cell" style="width:300px;font-family:Arial"><a href="https://e.example/"><img src="\#(image)" width="40" height="40"></a></td></tr></table>"#) { _ in .lock }
         #expect(try await number(page, "return document.getElementById('cell').getBoundingClientRect().width") >= 300)
+    }
+
+    @Test("A tap on a MathML link reports its text")
+    func mathTap() async throws {
+        let page = try await marked(#"<math><a id="m" href="https://evil.example/m"><mi>pay</mi></a></math>"#) { _ in .mark(after: nil) }
+        _ = try await value(page, "document.getElementById('m').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))")
+        try await waitUntil { !page.links.isEmpty }
+        #expect(page.links.first?.text == "pay")
+        #expect(page.links.first?.url.absoluteString == "https://evil.example/m")
     }
 
     @Test("A tap on a link shown as its address reports the text it held")

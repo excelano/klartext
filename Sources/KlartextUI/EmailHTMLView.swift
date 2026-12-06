@@ -124,7 +124,7 @@ public struct EmailHTMLView: UIViewRepresentable {
           var anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
           if (anchor) {
             var original = anchor.getAttribute('\(Klartext.originalTextAttribute)');
-            var raw = typeof anchor.href === 'string' ? anchor.href : anchor.href.animVal;
+            var raw = typeof anchor.href === 'string' ? anchor.href : (anchor.href ? anchor.href.animVal : anchor.getAttribute('href'));
             var href;
             try { href = new URL(raw, document.baseURI).href; } catch (error) { href = raw; }
             var shown = anchor.innerText !== undefined ? anchor.innerText : anchor.textContent;
