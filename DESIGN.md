@@ -533,6 +533,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         content: EmailContent,
         allowRemoteContent: Bool = false,
         identity: AnyHashable? = nil,     // the message the HTML shows; see below
+        allowsTextSelection: Bool = true, // off: nothing in the page can be selected
         onLink: (@MainActor (EmailLink) -> Void)? = nil,
         onLoad: (@MainActor (EmailPage) -> Void)? = nil
     )
@@ -589,10 +590,13 @@ again once; if it dies again the message is shown as text, and after that nothin
 press or a pointer's secondary click on a link selects its text and shows the system's text menu
 (Copy, Look Up, Translate and Search Web, which sends the selected text to Safari's search engine),
 never Open or Copy Link. Share is removed from that menu, because it hands a selected address to
-another app as a link. When the selected text is itself a web address, the system adds Open Link
-and Add to Reading List, which open the address in Safari or save it there without `onLink`; the
-view has no public way to remove them, so what opens is the address the user selected and can read,
-never a link's hidden destination.
+another app as a link. When the selected text is a web address, the system's menu is Copy, Open
+Link and Add to Reading List, which open the address in Safari or save it there without `onLink`,
+and so without the app's check of it; the view has no public way to remove them. What opens is the
+selected text, never a link's hidden destination, but that text can include characters the sender
+styled out of sight. An app that wants no such route passes `allowsTextSelection: false`, which
+turns off WebKit's text interaction: nothing in the page can be selected, so there is no text menu,
+no Copy and no Open Link, and a tap on a link still reaches `onLink`.
 
 Nothing in the page can be edited, so there is no Cut, Paste or keyboard, and nothing can be
 dropped into it. A stylesheet sets `-webkit-user-modify: read-only !important` on every element

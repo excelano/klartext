@@ -6,6 +6,7 @@
 import Foundation
 import Testing
 import UIKit
+import SwiftUI
 import WebKit
 @testable import KlartextUI
 import Klartext
@@ -310,6 +311,32 @@ struct LinkTests {
         defer { window.isHidden = true }
         #expect(try await flag(webView, "document.getElementById('i').tagName === 'IMG'"))
         #expect(try await flag(webView, "document.getElementById('v').namespaceURI === 'http://www.w3.org/2000/svg'"))
+    }
+
+    @Test("Text selection is on unless the app turns it off, and follows the option when it changes")
+    func textSelectionOption() throws {
+        func webView(in view: UIView) -> WKWebView? {
+            (view as? WKWebView) ?? view.subviews.lazy.compactMap(webView).first
+        }
+        func hosted(_ selection: Bool?) throws -> (UIWindow, UIHostingController<EmailHTMLView>) {
+            let content = EmailContent(html: "<p>Visit https://other.example/ today</p>")
+            let view = selection.map { EmailHTMLView(content: content, allowsTextSelection: $0) } ?? EmailHTMLView(content: content)
+            let host = UIHostingController(rootView: view)
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+            window.rootViewController = host
+            window.isHidden = false
+            host.view.layoutIfNeeded()
+            return (window, host)
+        }
+        for (selection, expected) in [(nil, true), (true, true), (false, false)] as [(Bool?, Bool)] {
+            let (window, host) = try hosted(selection)
+            defer { window.isHidden = true }
+            let web = try #require(webView(in: host.view))
+            #expect(web.configuration.preferences.isTextInteractionEnabled == expected)
+            host.rootView = EmailHTMLView(content: EmailContent(html: "<p>x</p>"), allowsTextSelection: !expected)
+            host.view.layoutIfNeeded()
+            #expect(web.configuration.preferences.isTextInteractionEnabled == !expected)
+        }
     }
 
     @Test("A right-to-left page still renders right to left, rewritten or not")

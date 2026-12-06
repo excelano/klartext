@@ -31,6 +31,7 @@ public struct EmailHTMLView: UIViewRepresentable {
     private let content: EmailContent
     private let allowRemoteContent: Bool
     private let identity: AnyHashable?
+    private let allowsTextSelection: Bool
     private let onLink: (@MainActor (EmailLink) -> Void)?
     private let onLoad: (@MainActor (EmailPage) -> Void)?
 
@@ -38,12 +39,14 @@ public struct EmailHTMLView: UIViewRepresentable {
         content: EmailContent,
         allowRemoteContent: Bool = false,
         identity: AnyHashable? = nil,
+        allowsTextSelection: Bool = true,
         onLink: (@MainActor (EmailLink) -> Void)? = nil,
         onLoad: (@MainActor (EmailPage) -> Void)? = nil
     ) {
         self.content = content
         self.allowRemoteContent = allowRemoteContent
         self.identity = identity
+        self.allowsTextSelection = allowsTextSelection
         self.onLink = onLink
         self.onLoad = onLoad
     }
@@ -51,16 +54,17 @@ public struct EmailHTMLView: UIViewRepresentable {
     public func makeCoordinator() -> Coordinator { Coordinator() }
 
     public func makeUIView(context: Context) -> WKWebView {
-        Self.makeWebView(parts: content.parts, coordinator: context.coordinator)
+        Self.makeWebView(parts: content.parts, textSelection: allowsTextSelection, coordinator: context.coordinator)
     }
 
-    static func makeWebView(parts: [EmailPart], coordinator: Coordinator) -> WKWebView {
+    static func makeWebView(parts: [EmailPart], textSelection: Bool = true, coordinator: Coordinator) -> WKWebView {
         // The cid handler must be registered on the configuration before the web
         // view is created, and the configuration cannot be reused. Build both
         // fresh here and retain the handler on the coordinator for the view's life.
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.websiteDataStore = .nonPersistent()
+        configuration.preferences.isTextInteractionEnabled = textSelection
         let cidHandler = CIDSchemeHandler(parts: parts)
         configuration.setURLSchemeHandler(cidHandler, forURLScheme: "cid")
         coordinator.cidHandler = cidHandler
@@ -89,6 +93,7 @@ public struct EmailHTMLView: UIViewRepresentable {
     }
 
     public func updateUIView(_ webView: WKWebView, context: Context) {
+        webView.configuration.preferences.isTextInteractionEnabled = allowsTextSelection
         context.coordinator.onLink = onLink
         context.coordinator.onLoad = onLoad
         context.coordinator.render(
