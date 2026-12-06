@@ -575,12 +575,16 @@ Each page the view loads goes to `onLoad` once it has been fitted to width, as a
 the app can read later: `pdf()` draws the whole page, not just what is on screen, so the app can
 look at what the message showed (Zirbe reads QR codes from it). An `EmailPage` holds the web view
 weakly and hands out nothing that could change it; once the view loads another page or is gone,
-`pdf()` throws `EmailPageError.replaced`, so an app never reads one page as another.
+`pdf()` throws `EmailPageError.replaced`, so an app never reads one page as another. A finish
+reported for any navigation but the latest is ignored. The PDF keeps the page's links as link
+annotations, so an app must read it only and never share, save or hand it on, which would let
+those links open without `onLink`.
 
 A long press on a link shows no link preview and no link menu, because WebKit's preview loads the
 page and its Open Link goes to Safari without the app seeing it. Nothing can be dragged out of the
 page: on iPad a dragged link or image would reach Safari or another app the same way, so the web
-view's drag interaction is switched off whenever it joins a window and after each load. A
+view's drag interaction is switched off whenever it joins a window, when a navigation commits,
+after each load, and when the page's process is relaunched, which also loads the page again. A
 long press or a pointer's secondary click on a link selects its text and shows the system's text
 menu (Copy, with Look Up, Translate and Search Web on iPad), never Open or Copy Link. Share is
 removed from that menu, because it hands a selected address to another app as a link.

@@ -115,6 +115,22 @@ struct PageTests {
         }
     }
 
+    @Test("A late finish from the page before is not handed over as the current page")
+    func staleFinish() async throws {
+        let (webView, coordinator, loads) = view()
+        coordinator.render(html: "<p>First</p>", allowRemoteContent: false, in: webView)
+        try await waitUntil(webView) { loads.pages.count == 1 }
+        let first = try #require(coordinator.navigation)
+        coordinator.render(html: "<p>Second</p>", allowRemoteContent: false, in: webView)
+        try await waitUntil(webView) { coordinator.navigation !== first }
+        coordinator.webView(webView, didFinish: first)
+        try await waitUntil(webView) { loads.pages.count >= 2 }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(loads.pages.count == 2)
+        let data = try await #require(loads.pages.last).pdf()
+        #expect(PDFDocument(data: data)?.page(at: 0)?.string?.contains("Second") == true)
+    }
+
     @Test("A page whose view is gone can no longer be read")
     func goneView() async throws {
         var (webView, coordinator, loads): (WKWebView?, EmailHTMLView.Coordinator, Loads) = view()

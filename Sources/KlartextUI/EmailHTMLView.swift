@@ -135,6 +135,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         private var keptOffset: CGPoint?
         private var tappedLink: EmailLink?
         private(set) var load = 0
+        private(set) var navigation: WKNavigation?
 
         static let linkMessage = "klartextLink"
         static let copyMessage = "klartextCopy"
@@ -233,11 +234,11 @@ public struct EmailHTMLView: UIViewRepresentable {
             ) { ruleList, _ in
                 self.load += 1
                 guard let ruleList else {
-                    webView.loadHTMLString(EmailHTMLView.textDocument(Klartext.plainText(fromHTML: html)), baseURL: nil)
+                    self.navigation = webView.loadHTMLString(EmailHTMLView.textDocument(Klartext.plainText(fromHTML: html)), baseURL: nil)
                     return
                 }
                 controller.add(ruleList)
-                webView.loadHTMLString(document, baseURL: nil)
+                self.navigation = webView.loadHTMLString(document, baseURL: nil)
             }
         }
 
@@ -281,6 +282,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         /// whole page to fit without reflowing or distorting its layout. The page
         /// goes to `onLoad` once it fits.
         public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard navigation === self.navigation else { return }
             let kept = keptOffset
             keptOffset = nil
             let js = """
@@ -314,6 +316,19 @@ public struct EmailHTMLView: UIViewRepresentable {
                 x: max(0, (view.contentOffset.x + inset.left) / view.zoomScale),
                 y: max(0, (view.contentOffset.y + inset.top) / view.zoomScale)
             )
+        }
+
+        public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            (webView as? PageWebView)?.refuseDrags()
+        }
+
+        /// WebKit rebuilds the page's interactions, drag included, when its process
+        /// is relaunched, and shows nothing until the page is loaded again.
+        public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            (webView as? PageWebView)?.refuseDrags()
+            guard let html = lastHTML, let allowRemoteContent = lastAllowRemote else { return }
+            lastHTML = nil
+            render(html: html, allowRemoteContent: allowRemoteContent, identity: lastIdentity, in: webView)
         }
 
         public func userContentController(

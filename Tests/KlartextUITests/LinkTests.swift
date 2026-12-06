@@ -193,6 +193,31 @@ struct LinkTests {
         }
     }
 
+    @Test("Drags stay off after the page's process is relaunched, and the page comes back")
+    func dragsAfterRelaunch() async throws {
+        let coordinator = EmailHTMLView.Coordinator()
+        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
+        var loaded = 0
+        coordinator.onLoad = { _ in loaded += 1 }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        window.isHidden = false
+        window.addSubview(webView)
+        webView.frame = window.bounds
+        defer { window.isHidden = true }
+        coordinator.render(html: #"<a href="https://evil.example/">link</a>"#, allowRemoteContent: false, in: webView)
+        try await waitUntil {
+            _ = try? await webView.evaluateJavaScript("0")
+            return loaded == 1
+        }
+        webView.perform(NSSelectorFromString("_killWebContentProcess"))
+        try await waitUntil {
+            _ = try? await webView.evaluateJavaScript("0")
+            return loaded == 2
+        }
+        #expect(loaded == 2)
+        #expect(dragsAllowed(in: webView) == 0)
+    }
+
     @Test("Plain text is never turned into links")
     func noDataDetectors() {
         let webView = EmailHTMLView.makeWebView(parts: [], coordinator: EmailHTMLView.Coordinator())
