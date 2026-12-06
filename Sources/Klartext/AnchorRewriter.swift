@@ -18,7 +18,7 @@ enum AnchorRewriter {
     ) throws -> String {
         do {
             let document = try parse(html)
-            try PageTree.checkDepth(document)
+            try PageTree.checkLimits(document, rewriting: true)
             try neutralize(document)
             let anchors = try document.select("a[href]").array()
             let facts = try anchors.enumerated().map { index, anchor in try Self.facts(anchor, index: index) }
@@ -52,7 +52,7 @@ enum AnchorRewriter {
         guard isWebAddress(href) else { return html }
         do {
             let document = try parse(html)
-            try PageTree.checkDepth(document)
+            try PageTree.checkLimits(document, rewriting: true)
             try PageTree.align(document)
             let wanted = source.trimmingCharacters(in: .whitespacesAndNewlines)
             let images = try document.select("img[src]").array().filter {

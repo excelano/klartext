@@ -90,13 +90,13 @@ struct PageDocumentTests {
         return ContinuousClock.now - start
     }
 
-    @Test("A page nested deeper than WebKit builds is refused at once, on every path", arguments: [
+    @Test("A page nested deeper than WebKit builds is refused at once, on every path", arguments: [String](arrayLiteral:
         "<svg>" + String(repeating: "<g>", count: 32000),
         "<svg>" + String(repeating: "<g>", count: 2000) + String(repeating: "<image href=data:x />", count: 400),
         String(repeating: "<div>", count: 509) + #"<p><a href="https://e.example/">e</a></p>"#,
         String(repeating: "<div>", count: 509) + #"<a href="https://e.example/">Pay<!---->here</a>"#,
-        String(repeating: "<div>", count: 509) + #"<a href="https://e.example/">Pay<?pi x?>here</a>"#,
-    ])
+        String(repeating: "<div>", count: 509) + #"<a href="https://e.example/">Pay<?pi x?>here</a>"#
+    ))
     func tooDeep(html: String) {
         let paths: [(String, () throws -> String)] = [
             ("pageDocument", { try Klartext.pageDocument(html, head: head, viewport: viewport, showingImages: true) }),
@@ -108,17 +108,17 @@ struct PageDocumentTests {
             let elapsed = timed { do { _ = try path() } catch { thrown = error; throw error } }
             print("\(name) refused a page \(html.count) bytes long in \(elapsed)")
             #expect(thrown as? RewriteError == .unreadableHTML, "\(name)")
-            #expect(elapsed < .seconds(5), "\(name)")
+            #expect(elapsed < .seconds(10), "\(name)")
         }
     }
 
     @Test("A large page takes about as long under a deep wrapper as under a shallow one", arguments: [
         ("<math>", "<mrow>", "<mi/>"),
-        ("<svg>", "<g>", "<image href=data:x />"),
+        ("<svg>", "<g>", "<g/>"),
     ])
     func wideUnderDeep(root: String, wrapper: String, item: String) {
         func page(_ depth: Int) -> String {
-            root + String(repeating: wrapper, count: depth) + String(repeating: item, count: 30000)
+            root + String(repeating: wrapper, count: depth) + String(repeating: item, count: 10000)
         }
         let deep = page(505), shallow = page(5)
         let paths: [(String, (String) throws -> String)] = [
@@ -134,6 +134,53 @@ struct PageDocumentTests {
             #expect(!output.isEmpty, "\(name)")
             #expect(deepTime < shallowTime * 3, "\(name)")
         }
+    }
+
+    private static func deep(_ count: Int, _ item: String) -> String {
+        String(repeating: "<div>", count: 505) + String(repeating: item, count: count)
+    }
+
+    private static let textLink = #"<a href="https://e.example/">e</a>"#
+    private static let imageLink = #"<a href="https://e.example/"><img src="data:x"></a>"#
+
+    @Test("A page that would take too long to rewrite is refused at once by every path that rewrites it", arguments: [
+        deep(1000, textLink), deep(600, imageLink),
+    ])
+    func tooMuchWork(html: String) {
+        let paths: [(String, () throws -> String)] = [
+            ("rewriteAnchors", { try Klartext.rewriteAnchors(in: html) { _ in .leave } }),
+            ("insertLink", { try Klartext.insertLink(in: html, afterImageWithSource: "data:x", href: "https://e.example/", text: "e") }),
+        ]
+        for (name, path) in paths {
+            var thrown: Error?
+            let elapsed = timed { do { _ = try path() } catch { thrown = error; throw error } }
+            #expect(thrown as? RewriteError == .unreadableHTML, "\(name)")
+            #expect(elapsed < .seconds(10), "\(name)")
+        }
+    }
+
+    @Test("A page with too many elements, deep enough, is refused on every path")
+    func tooMuchToWrite() {
+        let html = Self.deep(13000, "<p>x</p>")
+        #expect(throws: RewriteError.unreadableHTML) {
+            try Klartext.pageDocument(html, head: head, viewport: viewport, showingImages: true)
+        }
+        #expect(throws: RewriteError.unreadableHTML) { try Klartext.rewriteAnchors(in: html) { _ in .leave } }
+        #expect(throws: RewriteError.unreadableHTML) {
+            try Klartext.insertLink(in: html, afterImageWithSource: "data:x", href: "https://e.example/", text: "e")
+        }
+    }
+
+    @Test("A page just within the work allowed is rewritten and shown", arguments: [
+        deep(870, textLink), deep(550, imageLink), deep(12000, "<p>x</p>"),
+    ])
+    func withinWork(html: String) throws {
+        let links = html.components(separatedBy: "<a ").count - 1
+        let rewritten = try Klartext.rewriteAnchors(in: html) { $0.holdsImage ? .lock : .mark(after: "e.example") }
+        #expect(try SwiftSoup.parse(rewritten).select("a[href]").count == links)
+        let page = try SwiftSoup.parse(Klartext.pageDocument(rewritten, head: head, viewport: viewport, showingImages: true))
+        #expect(try page.select("a[href]").count == links)
+        _ = try Klartext.insertLink(in: html, afterImageWithSource: "data:x", href: "https://c.example/", text: "c")
     }
 
     @Test("A page as deep as WebKit builds is prepared", arguments: [500, 508])

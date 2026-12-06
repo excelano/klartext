@@ -309,9 +309,14 @@ makes the page safe to show.
 
 Both functions throw `RewriteError.unreadableHTML` when SwiftSoup fails on the page, or when an
 element or comment in it is nested deeper than the 512 levels WebKit's parser builds, so a caller
-never shows a page that was not rewritten; Zirbe then shows the message as text. SwiftSoup parses
-and walks the page recursively, so a page nested thousands of elements deep can exhaust the
-thread's stack and crash rather than throw; `plainText(fromHTML:)` shares that limit.
+never shows a page that was not rewritten; Zirbe then shows the message as text. They throw it too
+for a page that would take more than a few seconds to rewrite: SwiftSoup walks from a node to the
+root on each change, so the one pass that measures depth also adds up each element's depth plus 48,
+weighted by how many changes the rewrite makes to it (most for links and images), and refuses a
+page whose sum passes 7,000,000; the view counts each element once against the same limit. The 500
+links of a heavy newsletter, 30 levels deep, come to 546,000 of it. SwiftSoup parses and walks the
+page recursively, so a page nested thousands of elements deep can exhaust the thread's stack and
+crash rather than throw; `plainText(fromHTML:)` shares that limit.
 
 ---
 
@@ -610,9 +615,9 @@ view puts its own copy, with the viewport and `color-scheme`, first in the head 
 through SwiftSoup as well: the page is parsed, the view's elements are prepended to the head the
 parser built, and the document is serialized again, so WebKit parses SwiftSoup's output and never a
 string the view spliced into the sender's markup. A page SwiftSoup cannot parse is shown as text,
-and so is a page with an element or comment nested deeper than 512 levels, counting `<html>`:
-WebKit's parser puts one deeper beside its parent, closing the parent early, so the tree it builds
-is not the one SwiftSoup judged.
+and so is one too large to write out in a few seconds, and one with an element or comment nested
+deeper than 512 levels, counting `<html>`: WebKit's parser puts one deeper beside its parent,
+closing the parent early, so the tree it builds is not the one SwiftSoup judged.
 Before a page is written out, by `rewriteAnchors`, `insertLink` or the view, every `noscript` is
 removed with its content, which is markup to a parser with scripting off and text to one with it
 on, and which WebKit does not display, as is a raw text element inside SVG or MathML that holds a

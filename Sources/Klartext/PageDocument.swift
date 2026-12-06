@@ -18,7 +18,7 @@ extension Klartext {
     ) throws -> String {
         do {
             let document = try parse(html)
-            try PageTree.checkDepth(document)
+            try PageTree.checkLimits(document, rewriting: false)
             guard let documentHead = document.head() else { throw RewriteError.unreadableHTML }
             try PageTree.align(document)
             if showingImages {
@@ -48,20 +48,59 @@ enum PageTree {
     /// counting `<html>` as 1, beside its parent instead (`maximumHTMLParserDOMTreeDepth`).
     static let maximumDepth = 512
 
+    /// SwiftSoup walks from a node to the root on each change, so the work of preparing
+    /// a page grows with the depth of every element it writes out or changes. A page
+    /// whose work, as `Limits` counts it, passes this is refused.
+    static let maximumWork = 7_000_000
+
     /// Refuses a page with a node other than text deeper than WebKit builds, where its
-    /// tree and SwiftSoup's differ, in one pass that stops at the first such node.
-    static func checkDepth(_ document: Document) throws {
-        try NodeTraversor(DepthLimit()).traverse(document)
+    /// tree and SwiftSoup's differ, or with more work than `maximumWork`, in one pass
+    /// that stops at the first node past either limit. Only `rewriting` counts the
+    /// changes `rewriteAnchors` and `insertLink` make; the view only writes a page out.
+    static func checkLimits(_ document: Document, rewriting: Bool) throws {
+        try NodeTraversor(Limits(rewriting: rewriting)).traverse(document)
     }
 
-    private struct DepthLimit: NodeVisitor {
+    /// Counts each element as its depth plus a constant for the cost of a change that
+    /// does not grow with depth, times how many changes the rewrite makes to it,
+    /// writing it out counting as one: a link is stamped, marked, styled and followed by its host, an image may
+    /// be locked or followed by a chip, and a form field, an element inside a link or
+    /// one with an editable style is changed once.
+    private final class Limits: NodeVisitor {
+        private let rewriting: Bool
+        private var work = 0
+        private var anchor: Element?
+
+        init(rewriting: Bool) {
+            self.rewriting = rewriting
+        }
+
         func head(_ node: Node, _ depth: Int) throws {
             if depth > PageTree.maximumDepth, !(node is TextNode || node is DataNode) {
                 throw RewriteError.unreadableHTML
             }
+            guard let element = node as? Element else { return }
+            work += (depth + 48) * (rewriting ? changes(element) : 1)
+            if work > PageTree.maximumWork { throw RewriteError.unreadableHTML }
+            if anchor == nil, element.tagName() == "a" { anchor = element }
         }
 
-        func tail(_ node: Node, _ depth: Int) throws {}
+        func tail(_ node: Node, _ depth: Int) throws {
+            if node === anchor { anchor = nil }
+        }
+
+        private func changes(_ element: Element) -> Int {
+            switch element.tagName().lowercased() {
+            case "a": return 14
+            case "img", "image": return 8
+            case "input", "textarea": return 3
+            default:
+                let style = (try? element.attr("style")) ?? ""
+                let changed = anchor != nil || element.hasAttr("contenteditable")
+                    || style.lowercased().contains("modify") || style.contains("\\")
+                return changed ? 3 : 1
+            }
+        }
     }
 
     /// Removes every `noscript`, whose content is markup to a parser with scripting
