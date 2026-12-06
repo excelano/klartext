@@ -19,6 +19,7 @@ extension Klartext {
         do {
             let document = try parse(html)
             guard let documentHead = document.head() else { throw RewriteError.unreadableHTML }
+            try PageTree.align(document)
             if showingImages {
                 try TrackingPixel.neutralize(document)
             }
@@ -30,5 +31,33 @@ extension Klartext {
         } catch {
             throw RewriteError.unreadableHTML
         }
+    }
+}
+
+/// Where SwiftSoup's tree of a page could differ from the one WebKit builds from
+/// SwiftSoup's output, the page is changed to the form both read the same way.
+enum PageTree {
+    private static let foreignRoots: Set<String> = ["svg", "math"]
+    private static let integrationPoints: Set<String> = [
+        "foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml",
+    ]
+
+    /// Removes every `noscript`, whose content is markup to a parser with scripting
+    /// off and text to one with it on, and which WebKit does not display. Renames an
+    /// HTML `image` to the `img` WebKit's tree builder makes of it.
+    static func align(_ document: Document) throws {
+        try document.select("noscript").remove()
+        for image in try document.select("image").array() where try isHTML(image) {
+            try image.tagName("img")
+        }
+    }
+
+    private static func isHTML(_ element: Element) throws -> Bool {
+        for ancestor in element.parents().array() {
+            let name = ancestor.tagName().lowercased()
+            if integrationPoints.contains(name) { return true }
+            if foreignRoots.contains(name) { return false }
+        }
+        return true
     }
 }

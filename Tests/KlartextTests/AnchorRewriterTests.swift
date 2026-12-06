@@ -547,6 +547,19 @@ struct InsertLinkTests {
         #expect(text.contains("pay-portal.example") && !text.contains("(pay-portal.example)"))
     }
 
+    @Test("A QR code in an image tag, which WebKit shows as an img, adds a link after it")
+    func afterImageTag() throws {
+        let output = try Klartext.insertLink(
+            in: "<image id=\"t\" src=\"\(qr)\"><noscript><img id=\"n\" src=\"\(qr)\"></noscript>",
+            afterImageWithSource: qr, href: "https://pay-portal.example/q", text: "pay-portal.example"
+        )
+        let document = try SwiftSoup.parse(output)
+        #expect(try chips(document).count == 1)
+        let image = try #require(try chips(document).first?.parent()?.previousElementSibling())
+        #expect(image.tagName() == "img" && image.id() == "t")
+        #expect(try document.getElementById("n") == nil)
+    }
+
     @Test("A QR code inside a link adds its link after the outermost link")
     func afterOutermostLink() throws {
         let output = try Klartext.insertLink(

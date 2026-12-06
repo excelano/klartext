@@ -8,17 +8,19 @@ import SwiftSoup
 enum TrackingPixel {
     static let maximumArea = 25.0
 
-    /// Removes the remote `src` and `srcset` of every image that is a tracking
-    /// pixel, leaving the element and its local sources.
+    /// Removes the remote sources of every image that is a tracking pixel, an HTML
+    /// `img` or an SVG `image`, leaving the element and its local sources.
     static func neutralize(_ document: Document) throws {
-        for image in try document.select("img").array() {
+        for image in try document.select("img, image").array() {
             var attributes: [String: String] = [:]
-            for attribute in image.getAttributes()?.asList() ?? [] {
+            for attribute in image.getAttributes()?.asList() ?? [] where attributes[attribute.getKey().lowercased()] == nil {
                 attributes[attribute.getKey().lowercased()] = attribute.getValue()
             }
             guard isTrackingPixel(attributes) else { continue }
-            if let source = attributes["src"], remote(source) {
-                try image.removeAttr("src")
+            for name in ["src", "href", "xlink:href"] {
+                if let source = attributes[name], remote(source) {
+                    try image.removeAttr(name)
+                }
             }
             if let set = attributes["srcset"], set.split(separator: ",").contains(where: remote) {
                 try image.removeAttr("srcset")

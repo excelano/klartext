@@ -57,6 +57,14 @@ struct TrackingPixelTests {
         #expect(!result.contains("x.test"))
     }
 
+    @Test("An image tag, in HTML or SVG, is a pixel like an img")
+    func imageTags() throws {
+        let html = #"<image src="https://x.test/a.gif" width="1" height="1"><svg><image href="https://x.test/b.gif" width="1" height="1"/><image xlink:href="https://x.test/c.gif" style="display:none"/><image href="https://x.test/big.png" width="100" height="100"/></svg>"#
+        let result = shown(html)
+        #expect(!result.contains("a.gif") && !result.contains("b.gif") && !result.contains("c.gif"))
+        #expect(result.contains("big.png"))
+    }
+
     @Test("data: and cid: images are never touched")
     func localSources() {
         let html = #"<img src="cid:logo@x" width="1" height="1"><img src="data:image/gif;base64,R0lGOD" style="display:none">"#

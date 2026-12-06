@@ -595,22 +595,26 @@ dropped into it. A stylesheet sets `-webkit-user-modify: read-only !important` o
 from a cascade layer named with the process's token, which overrides `contenteditable` (WebKit
 applies the attribute as that property) and any sender stylesheet, since a layer declared first
 wins over every `!important` rule declared after it. `rewriteAnchors` puts that sheet in the
-document's real head through SwiftSoup, and its layer name also marks the page as one it wrote.
-The view puts its own copy, with the viewport and `color-scheme`, first in the head of every
-page through SwiftSoup as well: the page is parsed, the view's elements are prepended to the head
-the parser built, and the document is serialized again, so WebKit parses SwiftSoup's output and
-never a string the view spliced into the sender's markup. A page SwiftSoup cannot parse is shown
-as text. `rewriteAnchors` removes every attribute of `<html>` and `<head>` except `lang` and `dir`
-on `<html>`, which set the page's language and writing direction for right-to-left mail; a sender
-can set both on any element anyway, and the serializer escapes their values. An inline `!important` declaration still beats a layer, so on a page `rewriteAnchors` wrote, it
-also removes `contenteditable`, makes `input` and `textarea` read-only, and appends the same
-declaration to any `style` attribute that names the property or holds an escape, through the
-CSS tokenizer described above. `designMode` needs a script, and the page has none. On a page
-not rewritten, an inline declaration can still make a region editable. Copying or cutting puts
-the selection on the pasteboard as plain text and nothing else, with no URL, HTML or rich text
-item, on any page: the view's script cancels the page's `copy` and `cut` events and the
-coordinator writes the selection's text itself, so a copy pasted elsewhere cannot become a link
-that opens without the app's check.
+document's real head through SwiftSoup, and its layer name also marks the page as one it wrote. The
+view puts its own copy, with the viewport and `color-scheme`, first in the head of every page
+through SwiftSoup as well: the page is parsed, the view's elements are prepended to the head the
+parser built, and the document is serialized again, so WebKit parses SwiftSoup's output and never a
+string the view spliced into the sender's markup. A page SwiftSoup cannot parse is shown as text.
+Before a page is written out, by `rewriteAnchors`, `insertLink` or the view, every `noscript` is
+removed with its content, which is markup to a parser with scripting off and text to one with it
+on, and which WebKit does not display, and an HTML `<image>` becomes the `<img>` WebKit's tree
+builder makes of it, so what SwiftSoup judged is what WebKit builds. `rewriteAnchors` removes every
+attribute of `<html>` and `<head>` except `lang` and `dir` on `<html>`, which set the page's
+language and writing direction for right-to-left mail; a sender can set both on any element anyway,
+and the serializer escapes their values. An inline `!important` declaration still beats a layer, so
+on a page `rewriteAnchors` wrote, it also removes `contenteditable`, makes `input` and `textarea`
+read-only, and appends the same declaration to any `style` attribute that names the property or
+holds an escape, through the CSS tokenizer described above. `designMode` needs a script, and the
+page has none. On a page not rewritten, an inline declaration can still make a region editable.
+Copying or cutting puts the selection on the pasteboard as plain text and nothing else, with no
+URL, HTML or rich text item, on any page: the view's script cancels the page's `copy` and `cut`
+events and the coordinator writes the selection's text itself, so a copy pasted elsewhere cannot
+become a link that opens without the app's check.
 
 Checks on the link itself (look-alike hosts, text naming a different site, tracking parameters)
 belong in the app. Its new capability over the old view is a `cid:` scheme handler
@@ -632,13 +636,14 @@ every load of any scheme and exempts only what never leaves the device: the loca
 and nothing else: stylesheets, scripts, fonts, frames, sockets and navigations stay blocked. This
 is a privacy gate, not a convenience toggle: remote images are tracking pixels and a new external
 destination, so loading them is the consumer's explicit choice. Even with the gate open, an `<img>`
-that is a likely beacon has its remote `src` and `srcset` removed before the page loads, keeping
-the element so the layout does not shift: declared `width` and `height` whose product is at most 25
-square pixels, or an inline `style` giving `width`, `height`, `max-width` or `max-height` of 1px or
-less, `display:none` or `visibility:hidden`. A repeated address is not a signal, since newsletters
-repeat icons, and `data:` and `cid:` images are never touched. The edit is made on the parsed page
-the view serializes for its head. WebKit's rule regex has no alternation, so each exempt scheme is its own rule. If the rule list
-fails to compile, the view shows the message as plain text rather than load it ungated.
+or SVG `<image>` that is a likely beacon has its remote `src`, `srcset` and `href` removed before
+the page loads, keeping the element so the layout does not shift: declared `width` and `height`
+whose product is at most 25 square pixels, or an inline `style` giving `width`, `height`,
+`max-width` or `max-height` of 1px or less, `display:none` or `visibility:hidden`. A repeated
+address is not a signal, since newsletters repeat icons, and `data:` and `cid:` images are never
+touched. The edit is made on the parsed page the view serializes for its head. WebKit's rule regex
+has no alternation, so each exempt scheme is its own rule. If the rule list fails to compile, the
+view shows the message as plain text rather than load it ungated.
 
 The message's own scripts never run, forms do not submit, and each view gets a non-persistent data
 store, so no cookie or storage outlives it. `allowsContentJavaScript` is off, which stops the

@@ -52,6 +52,7 @@ enum AnchorRewriter {
         guard isWebAddress(href) else { return html }
         do {
             let document = try parse(html)
+            try PageTree.align(document)
             let wanted = source.trimmingCharacters(in: .whitespacesAndNewlines)
             let images = try document.select("img[src]").array().filter {
                 try $0.attr("src").trimmingCharacters(in: .whitespacesAndNewlines) == wanted
@@ -114,6 +115,7 @@ enum AnchorRewriter {
                 try element.removeAttr(attribute.getKey())
             }
         }
+        try PageTree.align(document)
         try document.select(secondDocuments).remove()
         for element in try document.getAllElements().array() where animations.contains(element.tagName().lowercased()) {
             try element.remove()

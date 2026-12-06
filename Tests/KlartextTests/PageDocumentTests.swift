@@ -48,6 +48,31 @@ struct PageDocumentTests {
         #expect(try document.head()?.child(1).attr("name") == "k")
     }
 
+    @Test("No noscript reaches the page, in the head or the body, rewritten or not", arguments: [
+        "<p>hi</p><noscript><!--</noscript><div id=x>e</div>--></noscript>",
+        "<noscript><img src=https://t.example/p.gif width=1 height=1></noscript><p>x</p>",
+        "<html><head><noscript><style>p{}</style></noscript></head><body><noscript><noscript>a</noscript></noscript></body></html>",
+        "<svg><noscript><p>x</p></noscript></svg>",
+    ])
+    func noscript(html: String) throws {
+        for source in [html, try Klartext.rewriteAnchors(in: html) { _ in .leave }] {
+            let output = try Klartext.pageDocument(source, head: head, viewport: viewport, showingImages: true)
+            #expect(!output.lowercased().contains("noscript"), "\(output)")
+            #expect(!output.contains("t.example"))
+        }
+        #expect(try !Klartext.rewriteAnchors(in: html) { _ in .leave }.lowercased().contains("noscript"))
+    }
+
+    @Test("An image tag is an img wherever HTML would make it one, and stays an SVG image inside SVG")
+    func imageTag() throws {
+        let document = try page(#"<image id=a src=x><p><image id=b></p><svg><image id=c href=x /><foreignObject><image id=d></foreignObject></svg><math><mtext><image id=e></mtext></math>"#)
+        for (id, tag) in [("a", "img"), ("b", "img"), ("c", "image"), ("d", "img"), ("e", "img")] {
+            #expect(try document.getElementById(id)?.tagName().lowercased() == tag, "\(id)")
+        }
+        let rewritten = try SwiftSoup.parse(Klartext.rewriteAnchors(in: "<image id=a src=x>") { _ in .leave })
+        #expect(try rewritten.getElementById("a")?.tagName() == "img")
+    }
+
     @Test("A page that sets its own viewport keeps it and gets no other", arguments: [
         #"<meta name="viewport" content="width=600"><p>x</p>"#,
         #"<html><head><META NAME="Viewport" content="width=600"></head></html>"#,

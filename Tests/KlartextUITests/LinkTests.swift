@@ -227,6 +227,39 @@ struct LinkTests {
         #expect(try await flag(webView, "document.head.querySelector('meta[name=color-scheme]') !== null"))
     }
 
+    @Test("Nothing inside a noscript reaches the page, so a parser that reads it as text cannot find markup the rewriter never saw")
+    func noscriptRemoved() async throws {
+        let payload = #"<div id="x" contenteditable style="-webkit-user-modify:read-write!important">edit</div><a href="https://evil.example/">bank</a>"#
+        let hidden = [
+            "<!--</noscript>\(payload)-->",
+            "<style></noscript>\(payload)</style>",
+            "<xmp></noscript>\(payload)</xmp>",
+            "<template><style></noscript>\(payload)</style></template>",
+            #"<b id="s">fallback</b>"#,
+        ]
+        for inside in hidden {
+            let page = #"<p>hi</p><noscript>\#(inside)</noscript><p><a id="m" href="https://evil.example/m">mybank.example</a></p>"#
+            for rewrite in [true, false] {
+                let (webView, _, _, window) = try await windowed(rewrite ? try Klartext.rewriteAnchors(in: page) { _ in .mark(after: nil) } : page)
+                defer { window.isHidden = true }
+                #expect(try await flag(webView, "document.querySelectorAll('noscript').length === 0"), "\(inside) \(rewrite)")
+                #expect(try await flag(webView, "document.getElementById('x') === null && document.getElementById('s') === null"), "\(inside) \(rewrite)")
+                #expect(try await flag(webView, "document.querySelectorAll('a').length === 1"), "\(inside) \(rewrite)")
+                if rewrite {
+                    #expect(try await flag(webView, "document.getElementById('m').getAttribute('\(Klartext.markAttribute)') === 'link' && document.getElementById('m').hasAttribute('\(Klartext.judgedTextAttribute)')"), "\(inside)")
+                }
+            }
+        }
+    }
+
+    @Test("An image tag outside SVG is the img WebKit makes of it")
+    func imageTag() async throws {
+        let (webView, _, _, window) = try await windowed(#"<image id="i" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><svg><image id="v" href="data:image/gif;base64,R0lGODlhAQABAAAAACw="/></svg>"#)
+        defer { window.isHidden = true }
+        #expect(try await flag(webView, "document.getElementById('i').tagName === 'IMG'"))
+        #expect(try await flag(webView, "document.getElementById('v').namespaceURI === 'http://www.w3.org/2000/svg'"))
+    }
+
     @Test("A right-to-left page still renders right to left, rewritten or not")
     func rightToLeft() async throws {
         let page = #"<html dir="rtl" lang="ar"><head></head><body><p id="p">مرحبا <a href="https://example.com/">example.com</a></p></body></html>"#
