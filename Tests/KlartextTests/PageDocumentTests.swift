@@ -94,6 +94,8 @@ struct PageDocumentTests {
         "<svg>" + String(repeating: "<g>", count: 32000),
         "<svg>" + String(repeating: "<g>", count: 2000) + String(repeating: "<image href=data:x />", count: 400),
         String(repeating: "<div>", count: 509) + #"<p><a href="https://e.example/">e</a></p>"#,
+        String(repeating: "<div>", count: 509) + #"<a href="https://e.example/">Pay<!---->here</a>"#,
+        String(repeating: "<div>", count: 509) + #"<a href="https://e.example/">Pay<?pi x?>here</a>"#,
     ])
     func tooDeep(html: String) {
         let paths: [(String, () throws -> String)] = [

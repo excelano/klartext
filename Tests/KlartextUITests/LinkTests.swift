@@ -375,6 +375,11 @@ struct LinkTests {
             #expect(try await flag(webView, "(document.getElementById('deep') !== null) === \(rendered)"), "\(levels)")
             #expect(try await flag(webView, "document.body.innerText.indexOf('Deep text') >= 0"), "\(levels)")
         }
+        let comment = String(repeating: "<div>", count: 509) + #"<a href="https://e.example/">Pay<!---->here</a>"#
+        let (webView, _, _, window) = try await windowed(comment)
+        defer { window.isHidden = true }
+        #expect(try await flag(webView, "document.querySelectorAll('a').length === 0"))
+        #expect(try await flag(webView, "document.body.innerText.indexOf('Payhere') >= 0"))
     }
 
     @Test("A right-to-left page still renders right to left, rewritten or not")

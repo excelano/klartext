@@ -44,19 +44,21 @@ enum PageTree {
         "foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml",
     ]
 
-    /// WebKit's HTML parser puts an element that would be deeper than this, counting
-    /// `<html>` as 1, beside its parent instead (`maximumHTMLParserDOMTreeDepth`).
+    /// WebKit's HTML parser puts an element or comment that would be deeper than this,
+    /// counting `<html>` as 1, beside its parent instead (`maximumHTMLParserDOMTreeDepth`).
     static let maximumDepth = 512
 
-    /// Refuses a page with an element deeper than WebKit builds, where its tree and
-    /// SwiftSoup's differ, in one pass that stops at the first such element.
+    /// Refuses a page with a node other than text deeper than WebKit builds, where its
+    /// tree and SwiftSoup's differ, in one pass that stops at the first such node.
     static func checkDepth(_ document: Document) throws {
         try NodeTraversor(DepthLimit()).traverse(document)
     }
 
     private struct DepthLimit: NodeVisitor {
         func head(_ node: Node, _ depth: Int) throws {
-            if depth > PageTree.maximumDepth, node is Element { throw RewriteError.unreadableHTML }
+            if depth > PageTree.maximumDepth, !(node is TextNode || node is DataNode) {
+                throw RewriteError.unreadableHTML
+            }
         }
 
         func tail(_ node: Node, _ depth: Int) throws {}
