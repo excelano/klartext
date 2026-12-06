@@ -1,11 +1,10 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-#if canImport(UIKit)
-
 import Foundation
 import Testing
-@testable import KlartextUI
+import SwiftSoup
+@testable import Klartext
 
 @Suite("Tracking pixels")
 struct TrackingPixelTests {
@@ -17,8 +16,8 @@ struct TrackingPixelTests {
         }
     }
 
-    private func shown(_ html: String) -> String {
-        EmailHTMLView.Coordinator.prepared(html, allowRemoteContent: true)
+    private func shown(_ html: String, showingImages: Bool = true) -> String {
+        (try? Klartext.pageDocument(html, head: "", viewport: "", showingImages: showingImages)) ?? ""
     }
 
     @Test("Show Images still leaves out tracking pixels")
@@ -46,14 +45,15 @@ struct TrackingPixelTests {
     ])
     func notPixels(attributes: String) {
         let html = #"<img src="https://x.test/a.gif" \#(attributes)>"#
-        #expect(shown(html) == EmailHTMLView.Coordinator.prepared(html, allowRemoteContent: false))
+        #expect(shown(html) == shown(html, showingImages: false))
     }
 
     @Test("The element stays and only its remote sources go")
-    func keepsElement() {
+    func keepsElement() throws {
         let html = #"<p><img alt="o" src="https://x.test/o.gif" srcset="https://x.test/o2.gif 2x" width="1" height="1" class="t"></p>"#
         let result = shown(html)
-        #expect(result.contains(#"<img alt="o"   width="1" height="1" class="t">"#))
+        let image = try #require(try SwiftSoup.parse(result).select("img").first())
+        #expect(image.getAttributes()?.asList().map { $0.getKey() } == ["alt", "width", "height", "class"])
         #expect(!result.contains("x.test"))
     }
 
@@ -70,18 +70,17 @@ struct TrackingPixelTests {
     }
 
     @Test("Unquoted, single-quoted and upper-case markup is read")
-    func markupVariants() {
+    func markupVariants() throws {
         let html = #"<IMG SRC=https://x.test/a.gif WIDTH=1 HEIGHT=1><img title='a > b' src='https://x.test/b.gif' style='display:none'>"#
         let result = shown(html)
         #expect(!result.contains("x.test"))
-        #expect(result.contains("title='a > b'"))
+        #expect(try SwiftSoup.parse(result).select("img").last()?.attr("title") == "a > b")
     }
 
     @Test("Without remote content the document is left alone")
     func remoteBlocked() {
         let html = #"<img src="https://x.test/open.gif" width="1" height="1">"#
-        #expect(sources(EmailHTMLView.Coordinator.prepared(html, allowRemoteContent: false)) == ["https://x.test/open.gif"])
+        #expect(sources(shown(html, showingImages: false)) == ["https://x.test/open.gif"])
     }
 }
 
-#endif

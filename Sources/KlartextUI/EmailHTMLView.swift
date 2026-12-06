@@ -235,7 +235,7 @@ public struct EmailHTMLView: UIViewRepresentable {
                 encodedContentRuleList: rules
             ) { ruleList, _ in
                 self.load += 1
-                guard let ruleList else {
+                guard let ruleList, let document else {
                     self.navigation = webView.loadHTMLString(EmailHTMLView.textDocument(Klartext.plainText(fromHTML: html)), baseURL: nil)
                     return
                 }
@@ -249,22 +249,24 @@ public struct EmailHTMLView: UIViewRepresentable {
         /// desktop width and it shows zoomed out and overflowing. Inject a
         /// device-width viewport (only when the mail doesn't set its own, so
         /// responsive emails keep theirs) plus a little CSS so wide images shrink
-        /// to fit rather than spilling past the edge.
-        nonisolated static func prepared(_ source: String, allowRemoteContent: Bool) -> String {
-            let html = allowRemoteContent ? TrackingPixel.neutralized(source) : source
-            let hasViewport = html.range(
-                of: "name=[\"']?viewport", options: [.regularExpression, .caseInsensitive]
-            ) != nil
-            let head = (hasViewport ? "" : #"<meta name="viewport" content="width=device-width, initial-scale=1">"#)
+        /// to fit rather than spilling past the edge. Nil when the page cannot be
+        /// parsed, and the message is then shown as text.
+        nonisolated static func prepared(_ html: String, allowRemoteContent: Bool) -> String? {
+            let head =
                 // Render light: declare the page light-only so WebKit won't auto-
                 // darken it and the sender's own prefers-color-scheme:dark rules stay
                 // dormant, and default the canvas to white so a mail that sets text
                 // color but no background reads as dark-on-white, not dark-on-dark. A
                 // mail that supplies its own background still wins (no !important).
-                + #"<meta name="color-scheme" content="light">"#
+                #"<meta name="color-scheme" content="light">"#
                 + "<style>img,video{max-width:100%;height:auto;}html,body{background:#fff;}body{margin:0;-webkit-text-size-adjust:100%;}</style>"
                 + "<style>\(Klartext.readOnlySheet)</style>"
-            return Klartext.inserting(head, intoHeadOf: html)
+            return try? Klartext.pageDocument(
+                html,
+                head: head,
+                viewport: #"<meta name="viewport" content="width=device-width, initial-scale=1">"#,
+                showingImages: allowRemoteContent
+            )
         }
 
         /// Once the page is laid out, zoom it to fit when its content is wider than

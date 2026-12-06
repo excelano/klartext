@@ -204,6 +204,40 @@ struct LinkTests {
         }
     }
 
+    @Test("An attribute named =\" on the head cannot move the view's head into a sender sheet and bring in markup the rewriter never saw")
+    func attributeBeforeSheet() async throws {
+        let probe = #"<html><head ="></head><p>hi</p><style>"> <div id="x" contenteditable style="-webkit-user-modify:read-write!important">edit me</div><a href="https://evil.example/">mybank.example</a></style>"#
+        let page = probe + #"<p><a id="m" href="https://evil.example/m">mybank.example</a></p>"#
+        let (webView, _, _, window) = try await windowed(try Klartext.rewriteAnchors(in: page) { _ in .mark(after: " (evil.example)") })
+        defer { window.isHidden = true }
+        #expect(try await flag(webView, "document.getElementById('x') === null"))
+        #expect(try await flag(webView, "document.querySelectorAll('a').length === 1"))
+        #expect(try await flag(webView, "document.querySelectorAll('a:not([\(Klartext.judgedTextAttribute)])').length === 0"))
+        #expect(try await flag(webView, "document.getElementById('m').getAttribute('\(Klartext.markAttribute)') === 'link'"))
+        #expect(try await flag(webView, "document.body.isContentEditable === false"))
+        #expect(try await flag(webView, "document.head.querySelector('meta[name=color-scheme]') !== null"))
+    }
+
+    @Test("On a page not rewritten, an attribute named =\" cannot put a sender layer ahead of the read-only sheet")
+    func attributeBeforeSenderLayer() async throws {
+        let page = #"<html ="><style>@layer e{*{-webkit-user-modify:read-write!important}}</style>"><head></head><div id="e">edit me</div>"#
+        let (webView, _, _, window) = try await windowed(page)
+        defer { window.isHidden = true }
+        #expect(try await flag(webView, "document.getElementById('e').isContentEditable === false"))
+        #expect(try await flag(webView, "document.head.querySelector('meta[name=color-scheme]') !== null"))
+    }
+
+    @Test("A right-to-left page still renders right to left, rewritten or not")
+    func rightToLeft() async throws {
+        let page = #"<html dir="rtl" lang="ar"><head></head><body><p id="p">مرحبا <a href="https://example.com/">example.com</a></p></body></html>"#
+        for html in [page, try Klartext.rewriteAnchors(in: page) { _ in .leave }] {
+            let (webView, _, _, window) = try await windowed(html)
+            defer { window.isHidden = true }
+            #expect(try await flag(webView, "getComputedStyle(document.getElementById('p')).direction === 'rtl'"))
+            #expect(try await flag(webView, "document.documentElement.lang === 'ar'"))
+        }
+    }
+
     @Test("After the page's process dies twice, the message is shown as text, and a third death loads nothing")
     func relaunchLimit() async throws {
         let coordinator = EmailHTMLView.Coordinator()

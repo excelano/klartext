@@ -108,6 +108,12 @@ enum AnchorRewriter {
                 }
             }
         }
+        for element in [document.children().first(), document.head()].compactMap({ $0 }) {
+            for attribute in element.getAttributes()?.asList() ?? []
+            where !(element.tagName() == "html" && ["lang", "dir"].contains(attribute.getKey().lowercased())) {
+                try element.removeAttr(attribute.getKey())
+            }
+        }
         try document.select(secondDocuments).remove()
         for element in try document.getAllElements().array() where animations.contains(element.tagName().lowercased()) {
             try element.remove()
@@ -176,7 +182,7 @@ enum AnchorRewriter {
         }.joined()
     }
 
-    private static func serialized(_ document: Document) throws -> String {
+    static func serialized(_ document: Document) throws -> String {
         document.outputSettings().prettyPrint(pretty: false).escapeMode(.xhtml)
         return try document.outerHtml()
     }

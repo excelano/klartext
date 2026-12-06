@@ -596,11 +596,13 @@ from a cascade layer named with the process's token, which overrides `contentedi
 applies the attribute as that property) and any sender stylesheet, since a layer declared first
 wins over every `!important` rule declared after it. `rewriteAnchors` puts that sheet in the
 document's real head through SwiftSoup, and its layer name also marks the page as one it wrote.
-The view puts its own copy, with the viewport and `color-scheme`, at the start of the real head
-of every page: it reads past whitespace, comments, the doctype and the `<html>` tag the way the
-HTML tokenizer does, so markup that only looks like a head, in a comment or an attribute value,
-cannot move it, and when no head follows it writes one there, ahead of anything a sender wrote.
-An inline `!important` declaration still beats a layer, so on a page `rewriteAnchors` wrote, it
+The view puts its own copy, with the viewport and `color-scheme`, first in the head of every
+page through SwiftSoup as well: the page is parsed, the view's elements are prepended to the head
+the parser built, and the document is serialized again, so WebKit parses SwiftSoup's output and
+never a string the view spliced into the sender's markup. A page SwiftSoup cannot parse is shown
+as text. `rewriteAnchors` removes every attribute of `<html>` and `<head>` except `lang` and `dir`
+on `<html>`, which set the page's language and writing direction for right-to-left mail; a sender
+can set both on any element anyway, and the serializer escapes their values. An inline `!important` declaration still beats a layer, so on a page `rewriteAnchors` wrote, it
 also removes `contenteditable`, makes `input` and `textarea` read-only, and appends the same
 declaration to any `style` attribute that names the property or holds an escape, through the
 CSS tokenizer described above. `designMode` needs a script, and the page has none. On a page
@@ -634,9 +636,8 @@ that is a likely beacon has its remote `src` and `srcset` removed before the pag
 the element so the layout does not shift: declared `width` and `height` whose product is at most 25
 square pixels, or an inline `style` giving `width`, `height`, `max-width` or `max-height` of 1px or
 less, `display:none` or `visibility:hidden`. A repeated address is not a signal, since newsletters
-repeat icons, and `data:` and `cid:` images are never touched. The edit is made tag by tag on the
-source, never by re-serializing the document, so everything else reaches WebKit as the sender wrote
-it. WebKit's rule regex has no alternation, so each exempt scheme is its own rule. If the rule list
+repeat icons, and `data:` and `cid:` images are never touched. The edit is made on the parsed page
+the view serializes for its head. WebKit's rule regex has no alternation, so each exempt scheme is its own rule. If the rule list
 fails to compile, the view shows the message as plain text rather than load it ungated.
 
 The message's own scripts never run, forms do not submit, and each view gets a non-persistent data

@@ -233,6 +233,14 @@ struct AnchorRewriterTests {
         #expect(try document.getElementById("i")?.hasAttr("readonly") == true)
     }
 
+    @Test("The html and head tags lose every attribute but html's lang and dir")
+    func rootAttributes() throws {
+        let document = try rewritten(#"<html lang="ar" dir="rtl" ="x" xmlns="y" onload="z"><head =" a=b="c" profile="p"></head><body><a href="https://e.example/">e</a></body></html>"#) { _ in .leave }
+        let html = try #require(document.children().first())
+        #expect(html.getAttributes()?.asList().map { $0.getKey() } == ["lang", "dir"])
+        #expect(document.head()?.getAttributes()?.asList().isEmpty == true)
+    }
+
     @Test("Every rewritten page holds the read-only sheet in its real head, even with no link and a comment before it")
     func readOnlySheet() throws {
         for page in ["<p>no links here</p>", "<!-- <head> --><p>x</p><style>*{-webkit-user-modify:read-write !important}</style>"] {
