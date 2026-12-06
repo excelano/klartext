@@ -206,8 +206,8 @@ judgment stays in the app; Klartext does the DOM work and returns HTML for `Emai
 
 ```swift
 public struct AnchorFacts: Sendable, Equatable {
-    public let index: Int          // place among the page's <a href> elements, document order, from 0
-    public let href: String        // the attribute as written
+    public let index: Int          // place among the page's links, document order, from 0
+    public let href: String        // the address WebKit will follow, see below
     public let text: String        // every text node inside, hidden ones and <style> text included
     public let holdsElement: Bool  // a child that is not a text node (an element or a comment)
     public let holdsImage: Bool    // an <img> at any depth
@@ -226,57 +226,80 @@ public struct AnchorMarkStyle: Sendable, Equatable {
     public var badge: Badge           // size 20px, fill 0xFFD600, ink 0x212121 by default
 }
 
+public enum RewriteError: Error, Sendable, Equatable { case unreadableHTML }
+
 public extension Klartext {
     static func rewriteAnchors(
         in html: String, style: AnchorMarkStyle = AnchorMarkStyle(),
         _ decide: (AnchorFacts) -> AnchorRewrite
-    ) -> String
+    ) throws -> String
 
     static func insertLink(
         in html: String, afterImageWithSource source: String, href: String, text: String
-    ) -> String
+    ) throws -> String
 }
 ```
 
-`rewriteAnchors` gathers the facts of every link before it changes anything, asks `decide`
-once per link in document order, and returns the page re-serialized by SwiftSoup. A marked link
-and every element inside it get the mark colour as `color` and `-webkit-text-fill-color` and
-bold weight, and the link itself `overflow: visible` and `text-overflow: clip`, all as inline
-`!important` declarations appended to the element's own `style`. A sender's `style` left open
-(an unclosed string, comment or bracket, or a trailing backslash) would swallow what follows it,
-so such a `style` is dropped from a marked element. The text after a link is a `<span>` placed
-right after it, styled the same way and pinned to stay inline, visible, unmoved and at least
-`afterMinimumSize` pixels. Inline declarations cannot reach pseudo-elements, so a marked page also
+`rewriteAnchors` first makes the page one whose every followable link it can see, with the
+address WebKit will follow. It removes `<base>`, so no relative address resolves anywhere; writes
+each `<a>`'s `href` the way the URL parser reads it, without tab, line feed or carriage return
+and without control characters or spaces at either end; turns an SVG link's `xlink:href` into
+`href`; drops `href` from `<area>` and from MathML elements other than `<a>`; and removes
+elements that make a second document or replace this one: `iframe`, `frame`, `frameset`,
+`object`, `embed`, `applet`, `portal`, `fencedframe`, `meta` with `http-equiv`, and an SVG
+`<use>` that refers outside the page. It also removes what would let WebKit read the page
+differently from SwiftSoup: `usemap` on images, `shadowrootmode` on templates, and any raw text
+element (`style`, `script`, `xmp`, `noembed`, `noframes`, `plaintext`) inside SVG or MathML whose
+text holds a `<`, which WebKit would read as markup. A `plaintext` element becomes a `pre`, so it
+cannot turn the rest of the page into text. The facts are then gathered for every `<a href>`, in
+HTML, SVG or MathML, before anything changes, `decide` is asked once per link in document order,
+and the page is returned re-serialized by SwiftSoup.
+
+A marked link and every element inside it get the mark colour as `color`,
+`-webkit-text-fill-color` and `fill`, bold weight, and resets for what would repaint, hide or
+add to its text (`-webkit-text-stroke`, `text-shadow`, `filter`, `mix-blend-mode`,
+`-webkit-text-security`, `font-size-adjust`, `list-style`, `content`); the link itself gets
+`overflow: visible` and `text-overflow: clip`. All are inline `!important` declarations appended
+to the element's own `style`. A sender's `style` left open (an unclosed string, comment or
+bracket, or a trailing backslash) would swallow what follows it, so such a `style` is dropped
+from a marked element. The text after a link is a `<span>` placed right after it, or after the
+outermost `<svg>` for a link inside a drawing, styled the same way and pinned to stay inline,
+visible, unmoved, left to right, unbroken and at least `afterMinimumSize` pixels, with no
+background of its own. Inline declarations cannot reach pseudo-elements, so a marked page also
 gets a stylesheet, first in `<head>`, whose rules sit in a cascade layer named with the process's
 random token: a layer declared first wins over every other `!important` rule a sender writes,
-layered or not, whatever its specificity. It gives first letters and first lines the mark colour
-and removes generated content from the marks.
+layered or not, whatever its specificity. It gives first letters, first lines and placeholders
+the mark colour, removes generated content and list markers from the marks, and sets
+`anchor-scope: none` everywhere.
+
+These declarations hold on the marks themselves. An element around a link can still filter,
+scale, transform, clip, cover or fade it, or give it a background of the mark colour, and no
+declaration inside can undo that; the app's check on a tapped link stays the guarantee.
 
 A lock badge is a `<span>` at the end of `<body>`, drawn as a padlock in the badge colours, tied
-to the image by CSS anchor positioning (the image gets an inline `anchor-name`) so it sits on the
-image's top left corner at any width without changing the layout. When the image has no box, as
-with `display: none`, the badge falls back to a place far above the page and is not seen. Taps
-pass through it to the link. On a system without CSS anchor positioning the badge sits
-at the end of the page.
+to the image by CSS anchor positioning (the image gets an inline `anchor-name`, and each of its
+ancestors `anchor-scope: none`) so it sits on the image's top left corner at any width without
+changing the layout. Its inline declarations reset what would hide, shrink, clip, mask, cover or
+blend it. When the image has no box, as with `display: none`, the badge falls back to a place far
+above the page and is not seen. Taps pass through it to the link. Anchor positioning ignores
+transforms, so an image moved by a transform on an element around it leaves its badge where the
+image would have been. On a system without CSS anchor positioning the badge sits at the end of
+the page.
 
 Every mark is named by an attribute whose name holds the process's random token. Before marking,
 `rewriteAnchors` removes every `data-klartext-*` attribute a sender wrote, so a message can
 neither forge a mark nor reach one with a selector. `replaceText` keeps the link's former text in
 a token-named attribute, and `EmailHTMLView` reports that text on a tap.
 
-The rewrite also removes what would hold links it cannot reach or would let WebKit read the page
-differently from SwiftSoup: `iframe`, `object` and `embed` elements, `usemap` on images,
-`shadowrootmode` on templates, and any raw text element (`style`, `script`, `xmp`, `noembed`,
-`noframes`, `plaintext`) inside SVG or MathML whose text holds a `<`, which WebKit would read as
-markup. A `plaintext` element becomes a `pre`, so it cannot turn the rest of the page into text.
-
 `insertLink` adds `⧉ ` and a link after every image whose `src`, trimmed, matches `source`,
 inside a block `<span>`. An image inside a link gets the chip after its outermost link, and
 copies of the image sharing one link get one chip. It accepts only an `http` or `https` address
 and returns the page unchanged for any other, and when no image matches. Its link is an ordinary
-one, so a caller that judges links inserts first and rewrites after.
+one, so a caller that judges links inserts first and rewrites after, and the rewrite is what
+makes the page safe to show.
 
-Both functions return their input unchanged if SwiftSoup cannot parse it.
+Both functions throw `RewriteError.unreadableHTML` when SwiftSoup fails on the page, so a caller
+never shows a page that was not rewritten; Zirbe then shows the message as text.
 
 ---
 

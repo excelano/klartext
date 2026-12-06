@@ -27,6 +27,10 @@ public enum AnchorRewrite: Sendable, Equatable {
     case replaceText(String, marked: Bool = false)
 }
 
+public enum RewriteError: Error, Sendable, Equatable {
+    case unreadableHTML
+}
+
 public struct AnchorMarkStyle: Sendable, Equatable {
     public var color: UInt32
     public var afterMinimumSize: Int

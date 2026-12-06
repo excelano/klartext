@@ -1,4 +1,6 @@
 // swift-tools-version: 6.0
+// Author: David M. Anderson
+// Built with AI assistance (Claude, Anthropic)
 //
 // Klartext — a shared Swift package for handling already fetched email. The
 // cross-platform `Klartext` core turns a raw body into clean, display ready

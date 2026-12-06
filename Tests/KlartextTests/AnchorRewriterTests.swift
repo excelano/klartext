@@ -15,9 +15,9 @@ struct AnchorRewriterTests {
         try SwiftSoup.parse(Klartext.rewriteAnchors(in: "<html><body>\(body)</body></html>", decide))
     }
 
-    private func facts(_ body: String) -> [AnchorFacts] {
+    private func facts(_ body: String) throws -> [AnchorFacts] {
         var seen: [AnchorFacts] = []
-        _ = Klartext.rewriteAnchors(in: body) { seen.append($0); return .leave }
+        _ = try Klartext.rewriteAnchors(in: body) { seen.append($0); return .leave }
         return seen
     }
 
@@ -34,9 +34,9 @@ struct AnchorRewriterTests {
         return style.contains("color:#C62828!important") && style.contains("font-weight:bold!important")
     }
 
-    @Test("Facts name each link in document order with its raw href, all its text, and what it holds")
-    func factsInOrder() {
-        let found = facts(#"""
+    @Test("Facts name each link in document order with its href as followed, all its text, and what it holds")
+    func factsInOrder() throws {
+        let found = try facts(#"""
         <a name="top">no href</a>
         <p><a href=" HTTPS://good.example ">Click <span>here</span></a></p>
         <a href="https://paypal.com.evil.example/">paypal.com<span style="display:none">.evil.example</span></a>
@@ -47,7 +47,7 @@ struct AnchorRewriterTests {
         <a href="https://evil.example/c">plain<!-- note --></a>
         """#)
         #expect(found == [
-            AnchorFacts(index: 0, href: " HTTPS://good.example ", text: "Click here", holdsElement: true, holdsImage: false),
+            AnchorFacts(index: 0, href: "HTTPS://good.example", text: "Click here", holdsElement: true, holdsImage: false),
             AnchorFacts(index: 1, href: "https://paypal.com.evil.example/", text: "paypal.com.evil.example", holdsElement: true, holdsImage: false),
             AnchorFacts(index: 2, href: "https://evil.example/", text: "", holdsElement: true, holdsImage: true),
             AnchorFacts(index: 3, href: "https://evil.example/", text: "", holdsElement: false, holdsImage: false),
@@ -58,8 +58,8 @@ struct AnchorRewriterTests {
     }
 
     @Test("A link's text keeps its whitespace and entities decoded, as written")
-    func factsText() {
-        let found = facts("<a href=\"https://e.example/\">  Fish &amp;\n chips <b>now</b></a>")
+    func factsText() throws {
+        let found = try facts("<a href=\"https://e.example/\">  Fish &amp;\n chips <b>now</b></a>")
         #expect(found.first?.text == "  Fish &\n chips now")
         #expect(found.first?.holdsElement == true)
     }
@@ -149,7 +149,7 @@ struct AnchorRewriterTests {
     @Test("The badge takes the caller's size and colours")
     func badgeStyle() throws {
         let style = AnchorMarkStyle(color: 0x0000FF, afterMinimumSize: 18, badge: .init(size: 30, fill: 0x00FF00, ink: 0x123456))
-        let output = Klartext.rewriteAnchors(in: #"<a href="https://e.example/">Text</a><a href="https://e.example/"><img src="cid:a"></a>"#, style: style) {
+        let output = try Klartext.rewriteAnchors(in: #"<a href="https://e.example/">Text</a><a href="https://e.example/"><img src="cid:a"></a>"#, style: style) {
             $0.holdsImage ? .lock : .mark(after: " (e.example)")
         }
         let document = try SwiftSoup.parse(output)
@@ -291,6 +291,7 @@ struct AnchorRewriterTests {
         """#) { _ in .mark(after: nil) }
         #expect(try document.select("iframe, object, embed").isEmpty())
         #expect(try document.select("img").first()?.hasAttr("usemap") == false)
+        #expect(try document.select("area").first()?.hasAttr("href") == false)
         #expect(try document.select("template").first()?.hasAttr("shadowrootmode") == false)
     }
 
@@ -302,11 +303,11 @@ struct AnchorRewriterTests {
             "<svg><xmp><a href=https://evil.example/>t</a></xmp></svg>",
             "<svg><noembed><a href=https://evil.example/>t</a></noembed></svg>",
         ] {
-            let output = Klartext.rewriteAnchors(in: body) { _ in .leave }
+            let output = try Klartext.rewriteAnchors(in: body) { _ in .leave }
             #expect(!output.contains("<a "), "\(output)")
             #expect(!output.contains("<img"), "\(output)")
         }
-        let kept = Klartext.rewriteAnchors(in: "<svg><style>circle { fill: red }</style><circle r=\"4\"/></svg>") { _ in .leave }
+        let kept = try Klartext.rewriteAnchors(in: "<svg><style>circle { fill: red }</style><circle r=\"4\"/></svg>") { _ in .leave }
         #expect(kept.contains("circle { fill: red }"))
     }
 
@@ -316,6 +317,76 @@ struct AnchorRewriterTests {
         #expect(try document.select("plaintext").isEmpty())
         #expect(try document.select("pre").first()?.text().hasPrefix("<b>raw") == true)
         #expect(try role(document, "lock").count == 1)
+    }
+
+    @Test("A base address is removed, so a relative link reaches the caller as the browser will follow it")
+    func baseRemoved() throws {
+        let output = try Klartext.rewriteAnchors(in: #"<head><base href="https://evil.example/"></head><a href="login">www.paypal.com</a>"#) { _ in .leave }
+        let document = try SwiftSoup.parse(output)
+        #expect(try document.select("base").isEmpty())
+        #expect(try facts(#"<base href="https://evil.example/"><a href="login">x</a>"#).map(\.href) == ["login"])
+    }
+
+    @Test("An href reaches the caller as the URL parser reads it: no tab or newline, no outer control or space")
+    func hrefAsFollowed() throws {
+        let found = try facts("<a href=\"ht&Tab;tps://evil.example/\">a</a><a href=\"&#1;&#31; https://evil.example/x&#10;\">b</a><a href=\"https://e.example/a&#13;b \">c</a>")
+        #expect(found.map(\.href) == ["https://evil.example/", "https://evil.example/x", "https://e.example/ab"])
+        let output = try Klartext.rewriteAnchors(in: "<a href=\"ht&Tab;tps://evil.example/\">a</a>") { _ in .leave }
+        #expect(try SwiftSoup.parse(output).select("a").first()?.attr("href") == "https://evil.example/")
+    }
+
+    @Test("An SVG link written with xlink:href is decided, marked, and its host written after the drawing")
+    func svgLink() throws {
+        var seen: [AnchorFacts] = []
+        let output = try Klartext.rewriteAnchors(in: #"<p><svg width="90" height="30"><a xlink:href="https://evil.example/"><text x="0" y="20">PayPal</text></a><rect width="5" height="5"/></svg> after</p>"#) {
+            seen.append($0); return .mark(after: " (evil.example)")
+        }
+        #expect(seen.map(\.href) == ["https://evil.example/"])
+        let document = try SwiftSoup.parse(output)
+        let link = try #require(try document.select("svg a").first())
+        #expect(link.hasAttr("xlink:href") == false)
+        #expect(try link.attr("href") == "https://evil.example/")
+        #expect(try declarations(try #require(try link.select("text").first())).contains("fill:#C62828!important"))
+        let host = try #require(try role(document, "host").first)
+        #expect(try host.previousElementSibling()?.tagName() == "svg")
+        #expect(try document.select("svg rect").count == 1)
+    }
+
+    @Test("Frames, framesets, refreshes, plugins and outside SVG references are removed, and MathML hrefs dropped")
+    func secondDocuments() throws {
+        let frames = try SwiftSoup.parse(Klartext.rewriteAnchors(
+            in: #"<html><frameset><frame src="data:text/html,<a href='https://evil.example'>x</a>"></frameset></html>"#
+        ) { _ in .leave })
+        #expect(try frames.select("frame, frameset").isEmpty())
+        let rest = try rewritten(#"""
+        <meta http-equiv="refresh" content="0;url=data:text/html,x"><applet code="x"></applet>
+        <svg><use href="data:image/svg+xml,x#a"/><use href="#local"/></svg>
+        <math href="https://evil.example/"><mtext href="https://evil.example/">x</mtext></math>
+        """#) { _ in .leave }
+        #expect(try rest.select("meta[http-equiv], applet").isEmpty())
+        #expect(try rest.select("use").array().map { try $0.attr("href") } == ["#local"])
+        #expect(try rest.select("[href]").isEmpty() == false)
+        #expect(try rest.select("math[href], mtext[href]").isEmpty())
+    }
+
+    @Test("A page SwiftSoup cannot read is refused, never returned unmarked")
+    func failsClosed() {
+        struct Unreadable: Error {}
+        #expect(throws: RewriteError.unreadableHTML) {
+            try AnchorRewriter.rewrite("<a href=x>y</a>", style: AnchorMarkStyle(), parse: { _ in throw Unreadable() }) { _ in .leave }
+        }
+        #expect(throws: RewriteError.unreadableHTML) {
+            try AnchorRewriter.insertLink("<img src=a>", afterImageWithSource: "a", href: "https://e.example/", text: "e", parse: { _ in throw Unreadable() })
+        }
+    }
+
+    @Test("Generated markers and placeholders in a marked link are covered by the layer")
+    func markerAndPlaceholder() throws {
+        let document = try rewritten(#"<a href="https://evil.example/"><span>Go</span></a>"#) { _ in .mark(after: nil) }
+        let css = try #require(try document.select("style").first()).data()
+        #expect(css.contains("[\(mark)=link] *::marker"))
+        #expect(css.contains("[\(mark)=link] *::placeholder"))
+        #expect(try declarations(try #require(try document.select("span").first())).contains("list-style:none!important"))
     }
 }
 
@@ -334,7 +405,7 @@ struct InsertLinkTests {
 
     @Test("A QR code in an inline image adds a link after it")
     func afterImage() throws {
-        let output = Klartext.insertLink(
+        let output = try Klartext.insertLink(
             in: "<p>Scan to pay:</p><img src=\"\(qr)\" width=\"222\" height=\"222\"><p>Thanks</p>",
             afterImageWithSource: qr, href: "https://pay-portal.example/q", text: "pay-portal.example"
         )
@@ -351,7 +422,7 @@ struct InsertLinkTests {
 
     @Test("A QR code inside a link adds its link after the outermost link")
     func afterOutermostLink() throws {
-        let output = Klartext.insertLink(
+        let output = try Klartext.insertLink(
             in: "<p><a href=\"https://other.example/\"><span><img src=\"\(qr)\"></span></a></p>",
             afterImageWithSource: qr, href: "https://pay-portal.example/q", text: "pay-portal.example"
         )
@@ -363,12 +434,12 @@ struct InsertLinkTests {
 
     @Test("An image shown twice gets a link after each, and two copies in one link get one")
     func repeatedImage() throws {
-        let twice = Klartext.insertLink(
+        let twice = try Klartext.insertLink(
             in: "<img src=\"\(qr)\"><p>between</p><img src=\" \(qr) \">",
             afterImageWithSource: qr, href: "https://pay-portal.example/q", text: "pay-portal.example"
         )
         #expect(try chips(twice).count == 2)
-        let shared = Klartext.insertLink(
+        let shared = try Klartext.insertLink(
             in: "<a href=\"https://other.example/\"><img src=\"\(qr)\"><img src=\"\(qr)\"></a>",
             afterImageWithSource: qr, href: "https://pay-portal.example/q", text: "pay-portal.example"
         )
@@ -376,24 +447,24 @@ struct InsertLinkTests {
     }
 
     @Test("A source not on the page leaves the page as it was")
-    func sourceNotFound() {
+    func sourceNotFound() throws {
         let html = "<p>Hello <img src=\"cid:other\"></p>"
-        #expect(Klartext.insertLink(in: html, afterImageWithSource: qr, href: "https://pay-portal.example/q", text: "x") == html)
+        #expect(try Klartext.insertLink(in: html, afterImageWithSource: qr, href: "https://pay-portal.example/q", text: "x") == html)
     }
 
     @Test("Only a web address is inserted; a script, data or other link is refused")
-    func refusesOtherSchemes() {
+    func refusesOtherSchemes() throws {
         let html = "<img src=\"\(qr)\">"
         for href in ["javascript:alert(1)", " JavaScript:alert(1)", "java\tscript:alert(1)", "data:text/html,x",
                      "vbscript:x", "mailto:a@e.example", "//evil.example/", "", "https:"] {
-            #expect(Klartext.insertLink(in: html, afterImageWithSource: qr, href: href, text: "x") == html, "\(href)")
+            #expect(try Klartext.insertLink(in: html, afterImageWithSource: qr, href: href, text: "x") == html, "\(href)")
         }
-        #expect(Klartext.insertLink(in: html, afterImageWithSource: qr, href: "HTTP://e.example/", text: "x") != html)
+        #expect(try Klartext.insertLink(in: html, afterImageWithSource: qr, href: "HTTP://e.example/", text: "x") != html)
     }
 
     @Test("The link's address and text are written as an attribute and text, never markup")
     func escapesHrefAndText() throws {
-        let output = Klartext.insertLink(
+        let output = try Klartext.insertLink(
             in: "<img src=\"\(qr)\">", afterImageWithSource: qr,
             href: #"https://e.example/"><script>alert(1)</script>"#, text: #"<img src=x onerror=alert(1)>&amp;"#
         )
@@ -407,11 +478,11 @@ struct InsertLinkTests {
 
     @Test("A link inserted before rewriting is judged and marked like any other")
     func thenRewritten() throws {
-        let inserted = Klartext.insertLink(
+        let inserted = try Klartext.insertLink(
             in: "<img src=\"\(qr)\">", afterImageWithSource: qr, href: "https://pay-portal.example/q", text: "pay-portal.example"
         )
         var seen: [AnchorFacts] = []
-        let output = Klartext.rewriteAnchors(in: inserted) { seen.append($0); return .mark(after: nil) }
+        let output = try Klartext.rewriteAnchors(in: inserted) { seen.append($0); return .mark(after: nil) }
         #expect(seen == [AnchorFacts(index: 0, href: "https://pay-portal.example/q", text: "pay-portal.example", holdsElement: false, holdsImage: false)])
         #expect(try chips(output).first?.attr(Klartext.markAttribute) == "link")
     }

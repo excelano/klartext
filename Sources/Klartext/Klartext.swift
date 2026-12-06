@@ -128,8 +128,8 @@ public enum Klartext {
         in html: String,
         style: AnchorMarkStyle = AnchorMarkStyle(),
         _ decide: (AnchorFacts) -> AnchorRewrite
-    ) -> String {
-        AnchorRewriter.rewrite(html, style: style, decide)
+    ) throws -> String {
+        try AnchorRewriter.rewrite(html, style: style, decide)
     }
 
     public static func insertLink(
@@ -137,8 +137,8 @@ public enum Klartext {
         afterImageWithSource source: String,
         href: String,
         text: String
-    ) -> String {
-        AnchorRewriter.insertLink(html, afterImageWithSource: source, href: href, text: text)
+    ) throws -> String {
+        try AnchorRewriter.insertLink(html, afterImageWithSource: source, href: href, text: text)
     }
 }
 

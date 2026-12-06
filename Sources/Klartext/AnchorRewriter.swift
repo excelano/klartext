@@ -6,17 +6,22 @@ import Foundation
 import SwiftSoup
 
 enum AnchorRewriter {
-    private static let unreachable = "iframe, object, embed"
-    private static let rawText: Set<String> = ["script", "style", "iframe", "noembed", "noframes", "plaintext", "xmp"]
+    private static let secondDocuments = "iframe, frame, frameset, object, embed, applet, portal, fencedframe, meta[http-equiv]"
+    private static let rawText: Set<String> = ["script", "style", "noembed", "noframes", "plaintext", "xmp"]
     private static let chipStyle = "display: block; margin: 4px 0; font: 15px sans-serif"
 
-    static func rewrite(_ html: String, style: AnchorMarkStyle, _ decide: (AnchorFacts) -> AnchorRewrite) -> String {
-        guard let document = try? SwiftSoup.parse(html) else { return html }
+    static func rewrite(
+        _ html: String,
+        style: AnchorMarkStyle,
+        parse: (String) throws -> Document = { try SwiftSoup.parse($0) },
+        _ decide: (AnchorFacts) -> AnchorRewrite
+    ) throws -> String {
         do {
+            let document = try parse(html)
             try neutralize(document)
             let anchors = try document.select("a[href]").array()
             let facts = try anchors.enumerated().map { index, anchor in try Self.facts(anchor, index: index) }
-            let writer = MarkWriter(style: style, body: document.body() ?? document)
+            let writer = MarkWriter(style: style, body: try body(of: document))
             for (anchor, facts) in zip(anchors, facts) {
                 try writer.apply(decide(facts), to: anchor, index: facts.index)
             }
@@ -27,13 +32,20 @@ enum AnchorRewriter {
             }
             return try serialized(document)
         } catch {
-            return html
+            throw RewriteError.unreadableHTML
         }
     }
 
-    static func insertLink(_ html: String, afterImageWithSource source: String, href: String, text: String) -> String {
-        guard isWebAddress(href), let document = try? SwiftSoup.parse(html) else { return html }
+    static func insertLink(
+        _ html: String,
+        afterImageWithSource source: String,
+        href: String,
+        text: String,
+        parse: (String) throws -> Document = { try SwiftSoup.parse($0) }
+    ) throws -> String {
+        guard isWebAddress(href) else { return html }
         do {
+            let document = try parse(html)
             let wanted = source.trimmingCharacters(in: .whitespacesAndNewlines)
             let images = try document.select("img[src]").array().filter {
                 try $0.attr("src").trimmingCharacters(in: .whitespacesAndNewlines) == wanted
@@ -53,7 +65,7 @@ enum AnchorRewriter {
             }
             return try serialized(document)
         } catch {
-            return html
+            throw RewriteError.unreadableHTML
         }
     }
 
@@ -66,6 +78,21 @@ enum AnchorRewriter {
         element.parents().array().last { $0.tagName() == "a" }
     }
 
+    private static func body(of document: Document) throws -> Element {
+        if let body = document.body() { return body }
+        guard let root = try document.select("html").first() else { return document }
+        return try root.appendElement("body")
+    }
+
+    static func followed(_ href: String) -> String {
+        var scalars = href.unicodeScalars
+            .filter { !["\t", "\n", "\r"].contains($0) }
+            .map { $0 == "\0" ? "\u{FFFD}" : $0 }
+        while let first = scalars.first, first.value <= 0x20 { scalars.removeFirst() }
+        while let last = scalars.last, last.value <= 0x20 { scalars.removeLast() }
+        return String(String.UnicodeScalarView(scalars))
+    }
+
     private static func neutralize(_ document: Document) throws {
         for element in try document.getAllElements().array() {
             for attribute in element.getAttributes()?.asList() ?? [] {
@@ -75,9 +102,27 @@ enum AnchorRewriter {
                 }
             }
         }
-        try document.select(unreachable).remove()
+        try document.select(secondDocuments).remove()
+        try document.select("base").remove()
+        for use in try document.select("use").array()
+        where try ![use.attr("href"), use.attr("xlink:href")].allSatisfy({ $0.isEmpty || $0.hasPrefix("#") }) {
+            try use.remove()
+        }
         try document.select("img[usemap]").removeAttr("usemap")
+        try document.select("area").removeAttr("href")
         try document.select("template").removeAttr("shadowrootmode").removeAttr("shadowroot")
+        for element in try document.select("math, math *").array() where element.tagName() != "a" {
+            try element.removeAttr("href")
+        }
+        for anchor in try document.select("a").array() {
+            if !anchor.hasAttr("href"), anchor.hasAttr("xlink:href") {
+                try anchor.attr("href", anchor.attr("xlink:href"))
+            }
+            try anchor.removeAttr("xlink:href")
+            if anchor.hasAttr("href") {
+                try anchor.attr("href", followed(anchor.attr("href")))
+            }
+        }
         for element in try document.select("svg *, math *").array()
         where rawText.contains(element.tagName()) && allText(element).contains("<") {
             try element.remove()
@@ -115,6 +160,7 @@ private final class MarkWriter {
     private let style: AnchorMarkStyle
     private let body: Element
     private(set) var marked = false
+    private var lastAfterDrawing: [ObjectIdentifier: Element] = [:]
 
     init(style: AnchorMarkStyle, body: Element) {
         self.style = style
@@ -130,7 +176,7 @@ private final class MarkWriter {
             if let after {
                 let host = try span("host", style: hostStyle)
                 try host.appendChild(TextNode(after, nil))
-                try anchor.after(host)
+                try place(host, after: anchor)
             }
         case .lock:
             try markLink(anchor)
@@ -147,6 +193,16 @@ private final class MarkWriter {
         }
     }
 
+    private func place(_ host: Element, after anchor: Element) throws {
+        guard let drawing = anchor.parents().array().last(where: { $0.tagName() == "svg" }) else {
+            try anchor.after(host)
+            return
+        }
+        let key = ObjectIdentifier(drawing)
+        try (lastAfterDrawing[key] ?? drawing).after(host)
+        lastAfterDrawing[key] = host
+    }
+
     private func markLink(_ anchor: Element) throws {
         marked = true
         try anchor.attr(Klartext.markAttribute, "link")
@@ -159,6 +215,9 @@ private final class MarkWriter {
     private func lock(_ image: Element, index: Int) throws {
         let name = "--klartext-\(Klartext.markToken)-\(index)"
         try append("anchor-name: \(name) !important", to: image)
+        for ancestor in image.parents().array() {
+            try append("anchor-scope: none !important", to: ancestor)
+        }
         let size = max(1, style.badge.size)
         let line = max(1, Int((Double(size) / 10).rounded()))
         let shackle = Int((Double(size) * 0.4).rounded())
@@ -170,20 +229,23 @@ private final class MarkWriter {
             "border-radius: \(max(1, Int((Double(size) * 0.15).rounded())))px", "background: \(hex(style.badge.fill))",
             "visibility: visible", "opacity: 1", "z-index: 2147483647", "line-height: 0", "font-size: 0",
             "transform: none", "translate: none", "scale: none", "rotate: none", "clip-path: none", "filter: none",
-            "mask: none", "-webkit-mask: none", "zoom: 1", "mix-blend-mode: normal", "float: none",
-            "pointer-events: none",
+            "mask: none", "-webkit-mask: none", "-webkit-mask-box-image: none", "zoom: 1",
+            "mix-blend-mode: normal", "float: none", "pointer-events: none", "clip: auto", "max-width: none",
+            "max-height: none", "min-width: 0", "min-height: 0", "content-visibility: visible",
+            "box-shadow: none", "border-image: none", "backdrop-filter: none", "-webkit-box-reflect: none",
+            "overflow: visible", "contain: none", "appearance: none",
         ]))
         try badge.appendChild(span("shackle", style: important([
             "display: block", "visibility: visible", "box-sizing: border-box", "width: \(shackle)px",
             "height: \(Int((Double(size) * 0.3).rounded()))px", "margin: 0 auto",
             "border: \(line)px solid \(hex(style.badge.ink))", "border-bottom: 0",
             "border-radius: \(shackle / 2)px \(shackle / 2)px 0 0",
-        ])))
+        ] + lockPart)))
         try badge.appendChild(span("case", style: important([
             "display: block", "visibility: visible", "width: \(Int((Double(size) * 0.6).rounded()))px",
             "height: \(Int((Double(size) * 0.35).rounded()))px", "margin: 0 auto", "border-radius: 1px",
             "background: \(hex(style.badge.ink))",
-        ])))
+        ] + lockPart)))
         try body.appendChild(badge)
     }
 
@@ -201,18 +263,35 @@ private final class MarkWriter {
 
     private var color: String { hex(style.color) }
 
+    private let lockPart = [
+        "opacity: 1", "transform: none", "filter: none", "clip-path: none", "mask: none", "box-shadow: none",
+        "position: static", "max-width: none", "max-height: none", "min-width: 0", "min-height: 0",
+    ]
+
+    private var painting: [String] {
+        [
+            "color: \(color)", "-webkit-text-fill-color: \(color)", "font-weight: bold", "fill: \(color)",
+            "-webkit-text-stroke: 0", "text-shadow: none", "filter: none", "mix-blend-mode: normal",
+            "-webkit-text-security: none", "font-size-adjust: none", "list-style: none", "content: normal",
+        ]
+    }
+
     private var textStyle: String {
-        important(["color: \(color)", "-webkit-text-fill-color: \(color)", "font-weight: bold"])
+        important(painting)
     }
 
     private var hostStyle: String {
-        important([
-            "color: \(color)", "-webkit-text-fill-color: \(color)", "font-weight: bold", "display: inline",
+        important(painting + [
+            "display: inline",
             "visibility: visible", "opacity: 1", "position: static", "float: none", "font-style: normal",
             "font-size: max(\(max(0, style.afterMinimumSize))px, 1em)", "font-family: sans-serif",
             "letter-spacing: normal", "word-spacing: normal", "vertical-align: baseline", "margin: 0",
             "padding: 0", "text-indent: 0", "transform: none", "translate: none", "scale: none", "rotate: none",
-            "clip-path: none", "filter: none", "mask: none", "zoom: 1",
+            "clip-path: none", "mask: none", "-webkit-mask-box-image: none", "zoom: 1", "direction: ltr",
+            "unicode-bidi: isolate", "text-transform: none", "writing-mode: horizontal-tb", "text-orientation: mixed",
+            "line-height: normal", "white-space: normal", "font-variant: normal", "font-stretch: normal",
+            "font-feature-settings: normal", "font-variation-settings: normal", "text-emphasis: none",
+            "-webkit-text-size-adjust: 100%", "-webkit-box-reflect: none", "background: none",
         ])
     }
 
@@ -222,14 +301,22 @@ private final class MarkWriter {
         let generated = text + ["[\(mark)=lock]", "[\(mark)=lock] *"]
         let letters = text.flatMap { ["\($0)::first-letter", "\($0)::first-line"] }.joined(separator: ", ")
         let content = generated.flatMap { ["\($0)::before", "\($0)::after"] }.joined(separator: ", ")
+        let markers = text.map { "\($0)::marker" }.joined(separator: ", ")
+        let placeholders = text.map { "\($0)::placeholder" }.joined(separator: ", ")
         return """
         @layer klartext-\(Klartext.markToken) {
         \(letters) {
           color: \(color) !important; -webkit-text-fill-color: \(color) !important; font-size: inherit !important;
           visibility: visible !important; opacity: 1 !important;
         }
-        \(content) {
+        \(content), \(markers) {
           content: none !important;
+        }
+        \(placeholders) {
+          color: \(color) !important; -webkit-text-fill-color: \(color) !important;
+        }
+        * {
+          anchor-scope: none !important;
         }
         }
         """

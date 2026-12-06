@@ -43,7 +43,7 @@ struct AnchorMarkTests {
     }
 
     private func marked(_ body: String, width: CGFloat = 400, _ decide: (AnchorFacts) -> AnchorRewrite) async throws -> Page {
-        try await shown(Klartext.rewriteAnchors(in: "<html><body style=\"margin:0;font-size:20px\">\(body)<p id=\"end\"></p></body></html>", decide), width: width)
+        try await shown(try Klartext.rewriteAnchors(in: "<html><body style=\"margin:0;font-size:20px\">\(body)<p id=\"end\"></p></body></html>", decide), width: width)
     }
 
     private func value(_ page: Page, _ script: String) async throws -> Any? {
@@ -212,9 +212,57 @@ struct AnchorMarkTests {
             "body > span { rotate: 90deg !important; scale: 0 !important; translate: -500px !important }",
             "body > span { zoom: 0.01 !important; mix-blend-mode: screen !important; display: none !important }",
             "body > span, body > span * { visibility: hidden !important; width: 0 !important; height: 0 !important }",
+            "body > span { clip: rect(0 0 0 0) !important }",
+            "body > span { max-width: 0 !important; max-height: 0 !important }",
+            "body > span { -webkit-mask-box-image: linear-gradient(transparent, transparent) !important }",
+            "body > span { box-shadow: inset 0 0 0 100px #fff !important; border-image: linear-gradient(#fff, #fff) 1 !important }",
+            "div, a { anchor-scope: all !important }",
         ] {
             #expect(try await yellow(try await marked("<style>\(attack)</style>\(link)") { _ in .lock }) == plain, "\(attack)")
         }
+    }
+
+    @Test("A sender's anchor scope cannot cut the badge off from its image")
+    func anchorScope() async throws {
+        let link = #"<div style="padding:20px; anchor-scope: all"><a href="https://evil.example/" style="anchor-scope: all"><img src="\#(image)" width="60" height="60" style="display:block"></a></div>"#
+        let page = try await marked(link) { _ in .lock }
+        let supported = try await value(page, "return CSS.supports('anchor-scope', 'all')") as? Bool ?? false
+        print("anchor-scope supported: \(supported)")
+        let offset = try await value(page, """
+        var b = document.querySelector('[\(mark)=lock]').getBoundingClientRect(), m = document.querySelector('img').getBoundingClientRect();
+        return [b.left - m.left, b.top - m.top];
+        """) as? [Double]
+        #expect(offset.map { abs($0[0]) <= 1 && abs($0[1]) <= 1 } == true, "\(String(describing: offset))")
+    }
+
+    private func red(_ page: Page) async throws -> Int {
+        try await pixels(page) { r, g, b in r > 150 && g < 90 && b < 90 }
+    }
+
+    @Test("An ancestor cannot hide, shrink, reverse or repaint the mark through inherited text properties")
+    func inheritedTextAttacks() async throws {
+        let link = #"<p id="p"><a id="link" href="https://evil.example/">www.paypal.com</a></p>"#
+        let decide: (AnchorFacts) -> AnchorRewrite = { _ in .mark(after: " (evil.example)") }
+        let plain = try await red(try await marked(link, decide))
+        #expect(plain > 200)
+        for attack in [
+            "#p { -webkit-text-security: disc !important }",
+            "#p { font-size-adjust: 0.01 !important }",
+            "#p a, #p span { -webkit-text-stroke: 4px #00f !important; text-shadow: 0 0 0 #00f !important }",
+            "#p a, #p span { filter: hue-rotate(230deg) !important }",
+            "#p a, #p span { mix-blend-mode: difference !important }",
+            "#p > span { background: #C62828 !important; text-transform: lowercase !important; writing-mode: vertical-rl !important }",
+        ] {
+            let page = try await marked("<style>\(attack)</style>\(link)", decide)
+            let count = try await red(page)
+            #expect(Double(count) > Double(plain) * 0.8 && Double(count) < Double(plain) * 1.25, "\(attack): \(count) of \(plain)")
+            #expect(try await blue(page) == 0, "\(attack)")
+        }
+        let reversed = try await marked("<style>#p { unicode-bidi: bidi-override !important; direction: rtl !important }</style>\(link)", decide)
+        #expect(try await string(reversed, "return getComputedStyle(document.querySelector('[\(mark)=host]')).direction") == "ltr")
+        #expect(try await string(reversed, "return getComputedStyle(document.querySelector('[\(mark)=host]')).unicodeBidi") == "isolate")
+        let listed = try await marked(#"<style>#p a span { display: list-item !important; list-style: "www.paypal.com " inside !important } #p a span::marker { color: #00f !important }</style><p id="p"><a href="https://evil.example/"><span>Go</span></a></p>"#, decide)
+        #expect(try await blue(listed) == 0)
     }
 
     @Test("A tap on a badge reaches the link beneath it")
@@ -246,7 +294,7 @@ struct AnchorMarkTests {
         #expect(page.links.first?.text == "Pay")
     }
 
-    @Test("Every link WebKit finds is one the rewrite decided, and no script or handler appears")
+    @Test("Every link WebKit can follow, in any frame, is one the rewrite decided with the same address")
     func parsersAgree() async throws {
         for body in [
             "<svg><style><a href=https://evil.example/>t</a></style></svg>",
@@ -264,20 +312,49 @@ struct AnchorMarkTests {
             "<a href=https://e.example/>1<a href=https://evil.example/>2</a></a>",
             "<table><a href=https://evil.example/>fostered</a><tr><td>x</td></tr></table>",
             "<form><math><mtext></form><form><mglyph><style></math><a href=https://evil.example/>t</a>",
+            "<head><base href=\"https://evil.example/\"></head><a href=\"login\">www.paypal.com</a>",
+            "<a href=\"ht&Tab;tps://evil.example/\">www.paypal.com</a>",
+            "<a href=\"&#1; https://evil.example/&#10;\">www.paypal.com</a>",
+            "<svg width=90 height=30><a xlink:href=\"https://evil.example/\"><text y=20>PayPal</text></a></svg>",
+            "<svg><a href=\"https://e.example/\" xlink:href=\"https://evil.example/\"><text y=20>x</text></a></svg>",
+            "<html><frameset><frame src=\"data:text/html,<a href='https://evil.example'>x</a>\"></frameset></html>",
+            "<iframe srcdoc=\"<a href='https://evil.example/'>x</a>\"></iframe><object data=\"data:text/html,<a href='https://evil.example/'>x</a>\"></object>",
+            "<img src=\"data:image/png;base64,iVBORw0KGgo=\" width=40 height=40 usemap=\"#m\"><map name=m><area href=\"https://evil.example/\" shape=rect coords=\"0,0,40,40\"></map>",
+            "<math href=\"https://evil.example/\"><mtext>www.paypal.com</mtext></math>",
+            "<meta http-equiv=refresh content=\"0;url=data:text/html,<a href='https://evil.example/'>x</a>\">",
+            "<svg><use href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><a id='a' href='https://evil.example/'><text>x</text></a></svg>#a\"/></svg>",
         ] {
-            var decided = 0
-            let output = Klartext.rewriteAnchors(in: body + "<p id=\"end\"></p>") { _ in decided += 1; return .mark(after: nil) }
+            var decided: [String] = []
+            let output = try Klartext.rewriteAnchors(in: body + "<p id=\"end\"></p>") { decided.append($0.href); return .mark(after: nil) }
             let page = try await shown(output)
-            let found = try await number(page, "return document.querySelectorAll('a[href]').length")
-            let unmarked = try await number(page, "return document.querySelectorAll('a[href]:not([\(mark)])').length")
-            let scripted = try await number(page, """
-            var n = document.querySelectorAll('script').length;
-            document.querySelectorAll('*').forEach(function (e) { for (var a of e.attributes) if (/^on/i.test(a.name)) n++; });
-            return n;
-            """)
-            #expect(Int(found) == decided, "\(body)")
-            #expect(unmarked == 0, "\(body)")
-            #expect(scripted == 0, "\(body)")
+            let found = try await page.webView.callAsyncJavaScript("""
+            var links = [], unmarked = 0, unparsed = 0;
+            document.querySelectorAll('*').forEach(function (e) {
+              var html = e.namespaceURI === 'http://www.w3.org/1999/xhtml';
+              var href = e.getAttribute('href') !== null ? e.getAttribute('href') : e.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+              var link = href !== null && ((html && (e.localName === 'a' || e.localName === 'area')) ||
+                (e.namespaceURI === 'http://www.w3.org/2000/svg' && e.localName === 'a') ||
+                e.namespaceURI === 'http://www.w3.org/1998/Math/MathML');
+              if (link) {
+                links.push(href);
+                if (!e.hasAttribute(mark)) unmarked++;
+                if (href.replace(/[\\t\\n\\r]/g, '').replace(/^[\\x00-\\x20]+|[\\x00-\\x20]+$/g, '') !== href) unparsed++;
+              }
+            });
+            var scripted = document.querySelectorAll('script').length;
+            document.querySelectorAll('*').forEach(function (e) { for (var a of e.attributes) if (/^on/i.test(a.name)) scripted++; });
+            return { links: links, decided: decided, unmarked: unmarked, unparsed: unparsed, base: document.baseURI, frames: window.frames.length,
+                     framed: document.querySelectorAll('iframe, frame, object, embed, applet').length, scripted: scripted,
+                     url: location.href };
+            """, arguments: ["decided": decided, "mark": mark], in: nil, contentWorld: .defaultClient) as? [String: Any]
+            #expect(found?["links"] as? [String] == found?["decided"] as? [String], "\(body): \(String(describing: found))")
+            #expect((found?["unmarked"] as? NSNumber)?.intValue == 0, "\(body)")
+            #expect((found?["unparsed"] as? NSNumber)?.intValue == 0, "\(body)")
+            #expect(found?["base"] as? String == "about:blank", "\(body)")
+            #expect((found?["frames"] as? NSNumber)?.intValue == 0, "\(body)")
+            #expect((found?["framed"] as? NSNumber)?.intValue == 0, "\(body)")
+            #expect((found?["scripted"] as? NSNumber)?.intValue == 0, "\(body)")
+            #expect(found?["url"] as? String == "about:blank", "\(body)")
         }
     }
 }
