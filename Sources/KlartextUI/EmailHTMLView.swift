@@ -28,15 +28,18 @@ public struct EmailHTMLView: UIViewRepresentable {
     private let content: EmailContent
     private let allowRemoteContent: Bool
     private let onLink: (@MainActor (EmailLink) -> Void)?
+    private let onLoad: (@MainActor (EmailPage) -> Void)?
 
     public init(
         content: EmailContent,
         allowRemoteContent: Bool = false,
-        onLink: (@MainActor (EmailLink) -> Void)? = nil
+        onLink: (@MainActor (EmailLink) -> Void)? = nil,
+        onLoad: (@MainActor (EmailPage) -> Void)? = nil
     ) {
         self.content = content
         self.allowRemoteContent = allowRemoteContent
         self.onLink = onLink
+        self.onLoad = onLoad
     }
 
     public func makeCoordinator() -> Coordinator { Coordinator() }
@@ -79,6 +82,7 @@ public struct EmailHTMLView: UIViewRepresentable {
 
     public func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.onLink = onLink
+        context.coordinator.onLoad = onLoad
         context.coordinator.render(
             html: documentHTML,
             allowRemoteContent: allowRemoteContent,
@@ -112,10 +116,12 @@ public struct EmailHTMLView: UIViewRepresentable {
         /// inline images.
         var cidHandler: CIDSchemeHandler?
         var onLink: (@MainActor (EmailLink) -> Void)?
+        var onLoad: (@MainActor (EmailPage) -> Void)?
 
         private var lastHTML: String?
         private var lastAllowRemote: Bool?
         private var tappedLink: EmailLink?
+        private(set) var load = 0
 
         static let linkMessage = "klartextLink"
 
@@ -175,6 +181,7 @@ public struct EmailHTMLView: UIViewRepresentable {
                 forIdentifier: identifier,
                 encodedContentRuleList: rules
             ) { ruleList, _ in
+                self.load += 1
                 guard let ruleList else {
                     webView.loadHTMLString(EmailHTMLView.textDocument(Klartext.plainText(fromHTML: html)), baseURL: nil)
                     return
@@ -220,7 +227,8 @@ public struct EmailHTMLView: UIViewRepresentable {
         /// but a fixed-width layout (a hard-coded wide table, common in order and
         /// newsletter mail) still overflows. Measuring the real content width and
         /// rewriting the viewport to lay out at that width and scale down zooms the
-        /// whole page to fit without reflowing or distorting its layout.
+        /// whole page to fit without reflowing or distorting its layout. The page
+        /// goes to `onLoad` once it fits.
         public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             let js = """
             (function() {
@@ -234,7 +242,11 @@ public struct EmailHTMLView: UIViewRepresentable {
               }
             })();
             """
-            webView.evaluateJavaScript(js, completionHandler: nil)
+            let load = load
+            webView.evaluateJavaScript(js) { [weak self, weak webView] _, _ in
+                guard let self, let webView, self.load == load else { return }
+                self.onLoad?(EmailPage(webView: webView, coordinator: self, load: load))
+            }
         }
 
         public func userContentController(

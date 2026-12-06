@@ -532,9 +532,16 @@ public struct EmailHTMLView: UIViewRepresentable {
     public init(
         content: EmailContent,
         allowRemoteContent: Bool = false,
-        onLink: (@MainActor (EmailLink) -> Void)? = nil
+        onLink: (@MainActor (EmailLink) -> Void)? = nil,
+        onLoad: (@MainActor (EmailPage) -> Void)? = nil
     )
 }
+
+// A page the view has loaded, handed to `onLoad` once it is laid out.
+@MainActor public struct EmailPage {
+    public func pdf() async throws -> Data  // the whole page as drawn; throws EmailPageError.replaced
+}
+public enum EmailPageError: Error, Sendable, Equatable { case replaced }
 
 // A tapped link, handed to `onLink`.
 public struct EmailLink: Sendable, Hashable {
@@ -563,6 +570,11 @@ breaks branded mail; injects a viewport and fits content to width; and never nav
 when a link is tapped. With no `onLink` handler the link goes to the system (Safari, Mail for
 `mailto:`, the dialer for `tel:`); with one, the view cancels the navigation and hands the handler
 an `EmailLink`, and the app decides whether and how to open it, so it can check the link first.
+Each page the view loads goes to `onLoad` once it has been fitted to width, as an `EmailPage`
+the app can read later: `pdf()` draws the whole page, not just what is on screen, so the app can
+look at what the message showed (Zirbe reads QR codes from it). An `EmailPage` holds the web view
+weakly and hands out nothing that could change it; once the view loads another page or is gone,
+`pdf()` throws `EmailPageError.replaced`, so an app never reads one page as another.
 A long press on a link shows no link preview and no link menu, because WebKit's preview loads the page and
 its Open Link goes to Safari without the app seeing it.
 Checks on the link itself (look-alike hosts, text naming a different site, tracking parameters)
