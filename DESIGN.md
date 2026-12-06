@@ -577,7 +577,12 @@ look at what the message showed (Zirbe reads QR codes from it). An `EmailPage` h
 weakly and hands out nothing that could change it; once the view loads another page or is gone,
 `pdf()` throws `EmailPageError.replaced`, so an app never reads one page as another.
 A long press on a link shows no link preview and no link menu, because WebKit's preview loads the page and
-its Open Link goes to Safari without the app seeing it.
+its Open Link goes to Safari without the app seeing it. Nothing can be dragged out of the page: on
+iPad a dragged link or image would reach Safari or another app the same way, so the web view's drag
+interaction is switched off whenever it joins a window and after each load. A long press or a
+pointer's secondary click on a link selects its text and shows the system's text menu (Copy and
+Share, with Look Up, Translate and Search Web on iPad), never Open or Copy Link; Copy puts the
+selection on the pasteboard as rich text with its links, as copying any selection in the page does.
 Checks on the link itself (look-alike hosts, text naming a different site, tracking parameters)
 belong in the app. Its new capability over the old view is a `cid:` scheme handler
 (`WKURLSchemeHandler`) that serves inline image bytes from `EmailContent.parts` on the device, so

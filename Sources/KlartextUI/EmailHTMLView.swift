@@ -71,9 +71,10 @@ public struct EmailHTMLView: UIViewRepresentable {
         ))
         configuration.userContentController.add(coordinator, contentWorld: .defaultClient, name: Coordinator.linkMessage)
 
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = PageWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = coordinator
         webView.allowsLinkPreview = false
+        webView.refuseDrags()
         // Force light: opaque white canvas in a forced-light context so plain
         // text-as-HTML can't come out dark-on-dark and a sender's own dark Web
         // View backdrop never shows through. The document declares
@@ -255,6 +256,7 @@ public struct EmailHTMLView: UIViewRepresentable {
               }
             })();
             """
+            (webView as? PageWebView)?.refuseDrags()
             let load = load
             webView.evaluateJavaScript(js) { [weak self, weak webView] _, _ in
                 guard let self, let webView, self.load == load else { return }
@@ -332,6 +334,28 @@ public struct EmailHTMLView: UIViewRepresentable {
                 decisionHandler(.allow)
             }
         }
+    }
+}
+
+/// A web view nothing can be dragged out of: on iPad WebKit lets a link or image be
+/// dragged to another app, which would open it without `onLink`. WebKit installs
+/// its drag interaction when the view joins a window, so it is switched off then
+/// and after each load.
+final class PageWebView: WKWebView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        refuseDrags()
+    }
+
+    func refuseDrags() {
+        Self.refuseDrags(in: self)
+    }
+
+    private static func refuseDrags(in view: UIView) {
+        for case let drag as UIDragInteraction in view.interactions {
+            drag.isEnabled = false
+        }
+        view.subviews.forEach(refuseDrags)
     }
 }
 

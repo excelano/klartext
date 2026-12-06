@@ -5,6 +5,7 @@
 
 import Foundation
 import Testing
+import UIKit
 import WebKit
 @testable import KlartextUI
 
@@ -50,6 +51,37 @@ struct LinkTests {
     func noLinkPreview() {
         let webView = EmailHTMLView.makeWebView(parts: [], coordinator: EmailHTMLView.Coordinator())
         #expect(webView.allowsLinkPreview == false)
+    }
+
+    private func dragsAllowed(in view: UIView) -> Int {
+        view.interactions.compactMap { $0 as? UIDragInteraction }.filter(\.isEnabled).count
+            + view.subviews.map(dragsAllowed).reduce(0, +)
+    }
+
+    @Test("Nothing can be dragged out of the page, in any window it is shown in")
+    func noDrag() async throws {
+        let coordinator = EmailHTMLView.Coordinator()
+        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
+        var loaded = 0
+        coordinator.onLoad = { _ in loaded += 1 }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        window.isHidden = false
+        window.addSubview(webView)
+        webView.frame = window.bounds
+        #expect(dragsAllowed(in: webView) == 0)
+        coordinator.render(html: #"<a href="https://evil.example/">link</a>"#, allowRemoteContent: false, in: webView)
+        try await waitUntil {
+            _ = try? await webView.evaluateJavaScript("0")
+            return loaded == 1
+        }
+        #expect(dragsAllowed(in: webView) == 0)
+        let other = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        other.isHidden = false
+        other.addSubview(webView)
+        #expect(dragsAllowed(in: webView) == 0)
+        webView.removeFromSuperview()
+        window.addSubview(webView)
+        #expect(dragsAllowed(in: webView) == 0)
     }
 
     @Test("Plain text is never turned into links")
