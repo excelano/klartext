@@ -8,7 +8,6 @@ import SwiftSoup
 enum AnchorRewriter {
     private static let secondDocuments = "iframe, frame, frameset, object, embed, applet, portal, fencedframe, meta[http-equiv]"
     private static let animations: Set<String> = ["set", "animate", "animatemotion", "animatetransform", "animatecolor", "discard"]
-    private static let rawText: Set<String> = ["script", "style", "noembed", "noframes", "plaintext", "xmp"]
     private static let chipStyle = "display: block; margin: 4px 0; font: 15px sans-serif"
 
     static func rewrite(
@@ -140,10 +139,6 @@ enum AnchorRewriter {
             if anchor.hasAttr("href") {
                 try anchor.attr("href", followed(anchor.attr("href")))
             }
-        }
-        for element in try document.select("svg *, math *").array()
-        where rawText.contains(element.tagName()) && allText(element).contains("<") {
-            try element.remove()
         }
         try document.select("plaintext").tagName("pre")
         try document.select("[contenteditable]").removeAttr("contenteditable")

@@ -585,10 +585,14 @@ page and its Open Link goes to Safari without the app seeing it. Nothing can be 
 page: on iPad a dragged link or image would reach Safari or another app the same way, so the web
 view's drag interaction is switched off whenever it joins a window, when a navigation commits,
 after each load, and when the page's process is relaunched. A page whose process dies is loaded
-again once; if it dies again the message is shown as text, and after that nothing is loaded. A
-long press or a pointer's secondary click on a link selects its text and shows the system's text
-menu (Copy, with Look Up, Translate and Search Web on iPad), never Open or Copy Link. Share is
-removed from that menu, because it hands a selected address to another app as a link.
+again once; if it dies again the message is shown as text, and after that nothing is loaded. A long
+press or a pointer's secondary click on a link selects its text and shows the system's text menu
+(Copy, Look Up, Translate and Search Web, which sends the selected text to Safari's search engine),
+never Open or Copy Link. Share is removed from that menu, because it hands a selected address to
+another app as a link. When the selected text is itself a web address, the system adds Open Link
+and Add to Reading List, which open the address in Safari or save it there without `onLink`; the
+view has no public way to remove them, so what opens is the address the user selected and can read,
+never a link's hidden destination.
 
 Nothing in the page can be edited, so there is no Cut, Paste or keyboard, and nothing can be
 dropped into it. A stylesheet sets `-webkit-user-modify: read-only !important` on every element
@@ -602,19 +606,20 @@ parser built, and the document is serialized again, so WebKit parses SwiftSoup's
 string the view spliced into the sender's markup. A page SwiftSoup cannot parse is shown as text.
 Before a page is written out, by `rewriteAnchors`, `insertLink` or the view, every `noscript` is
 removed with its content, which is markup to a parser with scripting off and text to one with it
-on, and which WebKit does not display, and an HTML `<image>` becomes the `<img>` WebKit's tree
-builder makes of it, so what SwiftSoup judged is what WebKit builds. `rewriteAnchors` removes every
-attribute of `<html>` and `<head>` except `lang` and `dir` on `<html>`, which set the page's
-language and writing direction for right-to-left mail; a sender can set both on any element anyway,
-and the serializer escapes their values. An inline `!important` declaration still beats a layer, so
-on a page `rewriteAnchors` wrote, it also removes `contenteditable`, makes `input` and `textarea`
-read-only, and appends the same declaration to any `style` attribute that names the property or
-holds an escape, through the CSS tokenizer described above. `designMode` needs a script, and the
-page has none. On a page not rewritten, an inline declaration can still make a region editable.
-Copying or cutting puts the selection on the pasteboard as plain text and nothing else, with no
-URL, HTML or rich text item, on any page: the view's script cancels the page's `copy` and `cut`
-events and the coordinator writes the selection's text itself, so a copy pasted elsewhere cannot
-become a link that opens without the app's check.
+on, and which WebKit does not display, as is a raw text element inside SVG or MathML that holds a
+`<`, which WebKit reads as markup, and an `<image>` that HTML parses as HTML, outside SVG and
+MathML or inside one of their HTML integration points, becomes the `<img>` WebKit's tree builder
+makes of it. `rewriteAnchors` removes every attribute of `<html>` and `<head>` except `lang` and
+`dir` on `<html>`, which set the page's language and writing direction for right-to-left mail; a
+sender can set both on any element anyway, and the serializer escapes their values. An inline
+`!important` declaration still beats a layer, so on a page `rewriteAnchors` wrote, it also removes
+`contenteditable`, makes `input` and `textarea` read-only, and appends the same declaration to any
+`style` attribute that names the property or holds an escape, through the CSS tokenizer described
+above. `designMode` needs a script, and the page has none. On a page not rewritten, an inline
+declaration can still make a region editable. Copying or cutting puts the selection on the
+pasteboard as plain text and nothing else, with no URL, HTML or rich text item, on any page: the
+view's script cancels the page's `copy` and `cut` events and the coordinator writes the selection's
+text itself, so a copy pasted elsewhere cannot become a link that opens without the app's check.
 
 Checks on the link itself (look-alike hosts, text naming a different site, tracking parameters)
 belong in the app. Its new capability over the old view is a `cid:` scheme handler
@@ -641,9 +646,11 @@ the page loads, keeping the element so the layout does not shift: declared `widt
 whose product is at most 25 square pixels, or an inline `style` giving `width`, `height`,
 `max-width` or `max-height` of 1px or less, `display:none` or `visibility:hidden`. A repeated
 address is not a signal, since newsletters repeat icons, and `data:` and `cid:` images are never
-touched. The edit is made on the parsed page the view serializes for its head. WebKit's rule regex
-has no alternation, so each exempt scheme is its own rule. If the rule list fails to compile, the
-view shows the message as plain text rather than load it ungated.
+touched. The edit is made on the parsed page the view serializes for its head. The filter is a best
+effort: an SVG `feImage`, a `<picture>` `<source>` and a CSS background still load a remote image
+once the gate is open, whatever its size. WebKit's rule regex has no alternation, so each exempt
+scheme is its own rule. If the rule list fails to compile, the view shows the message as plain text
+rather than load it ungated.
 
 The message's own scripts never run, forms do not submit, and each view gets a non-persistent data
 store, so no cookie or storage outlives it. `allowsContentJavaScript` is off, which stops the

@@ -63,10 +63,25 @@ struct PageDocumentTests {
         #expect(try !Klartext.rewriteAnchors(in: html) { _ in .leave }.lowercased().contains("noscript"))
     }
 
+    @Test("Raw text that a parser reads as markup inside SVG or MathML cannot hide a pixel", arguments: [
+        #"<svg><style><img src="https://t.example/p.gif" width="1" height="1"></style></svg>"#,
+        #"<math><xmp><img src="https://t.example/p.gif" width="1" height="1"></xmp></math>"#,
+    ])
+    func foreignRawText(html: String) throws {
+        let output = try Klartext.pageDocument(html, head: head, viewport: viewport, showingImages: true)
+        #expect(!output.contains("t.example"), "\(output)")
+    }
+
     @Test("An image tag is an img wherever HTML would make it one, and stays an SVG image inside SVG")
     func imageTag() throws {
-        let document = try page(#"<image id=a src=x><p><image id=b></p><svg><image id=c href=x /><foreignObject><image id=d></foreignObject></svg><math><mtext><image id=e></mtext></math>"#)
-        for (id, tag) in [("a", "img"), ("b", "img"), ("c", "image"), ("d", "img"), ("e", "img")] {
+        let document = try page(#"""
+            <image id=a src=x><p><image id=b></p><svg><image id=c href=x /><foreignObject><image id=d></foreignObject></svg><math><mtext><image id=e></mtext></math>
+            <svg><mi><image id=f></mi></svg><math><desc><image id=g></desc></math><svg><annotation-xml><image id=h></annotation-xml></svg>
+            <math><annotation-xml><image id=i></annotation-xml></math><math><annotation-xml encoding="text/html"><image id=j></annotation-xml></math>
+            <math><annotation-xml encoding="APPLICATION/XHTML+XML"><image id=k></annotation-xml></math><svg><foreignObject><math><mi><svg><image id=l></svg></mi></math></foreignObject></svg>
+            """#)
+        for (id, tag) in [("a", "img"), ("b", "img"), ("c", "image"), ("d", "img"), ("e", "img"), ("f", "image"), ("g", "image"),
+                          ("h", "image"), ("i", "image"), ("j", "img"), ("k", "img"), ("l", "image")] {
             #expect(try document.getElementById(id)?.tagName().lowercased() == tag, "\(id)")
         }
         let rewritten = try SwiftSoup.parse(Klartext.rewriteAnchors(in: "<image id=a src=x>") { _ in .leave })
