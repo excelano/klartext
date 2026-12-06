@@ -33,16 +33,17 @@ public enum RewriteError: Error, Sendable, Equatable {
 
 /// When work on a page must stop. Every loop over a page's elements, attributes,
 /// links, text or styles checks it, so a page that would take longer is refused
-/// within about one element's work of the limit.
+/// within about one element's work of the limit. Time the device spends asleep
+/// does not count.
 struct Deadline {
-    private let end: ContinuousClock.Instant
+    private let end: SuspendingClock.Instant
 
     init(_ limit: Duration) {
         end = .now + limit
     }
 
     func check() throws {
-        if ContinuousClock.now >= end { throw RewriteError.unreadableHTML }
+        if SuspendingClock.now >= end { throw RewriteError.unreadableHTML }
     }
 }
 

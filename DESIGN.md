@@ -316,17 +316,17 @@ Both functions throw `RewriteError.unreadableHTML` when SwiftSoup fails on the p
 element or comment in it is nested deeper than the 512 levels WebKit's parser builds, so a caller
 never shows a page that was not rewritten; Zirbe then shows the message as text. They throw it too
 for a page they cannot finish within `timeLimit`, two seconds unless the caller passes another
-(`Klartext.defaultTimeLimit`): SwiftSoup walks from a node to the root on each change, so the work
-grows with the depth of what is changed and with links nested inside links, and every loop over the
-page's elements, attributes, links, text and style checks the clock and stops at the first check
-past it. With nesting capped at 512 levels no single step between checks is long, so a page is
-refused within milliseconds of the limit, and the text copied for links nested inside links stops
-growing when it is. Parsing the page and writing it out at the end are single steps the clock does
-not interrupt. A page written out more than 64 times the size it came in at, plus 64 KB for the
-sheets, or larger than 16 MB, is refused as well: a mark style on each of many small elements makes
-it cheap to write but slow to lay out. SwiftSoup parses and walks the page recursively, so a page
-nested thousands of elements deep can exhaust the thread's stack and crash rather than throw;
-`plainText(fromHTML:)` shares that limit.
+(`Klartext.defaultTimeLimit`), not counting time the device spends asleep: SwiftSoup walks from a
+node to the root on each change, so the work grows with the depth of what is changed and with links
+nested inside links, and every loop over the page's elements, attributes, links, text and style
+checks the clock and stops at the first check past it. With nesting capped at 512 levels no single
+step between checks is long, so a page is refused within milliseconds of the limit, and the text
+copied for links nested inside links stops growing when it is. Parsing the page and writing it out
+at the end are single steps the clock does not interrupt. A page written out more than 64 times the
+size it came in at, plus 64 KB for the sheets, or larger than 16 MB, is refused as well: a mark
+style on each of many small elements makes it cheap to write but slow to lay out. SwiftSoup parses
+and walks the page recursively, so a page nested thousands of elements deep can exhaust the
+thread's stack and crash rather than throw; `plainText(fromHTML:)` shares that limit.
 
 ---
 
