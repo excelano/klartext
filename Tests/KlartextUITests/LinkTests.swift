@@ -339,6 +339,33 @@ struct LinkTests {
         }
     }
 
+    @Test("Turning text selection off clears a selection already made")
+    func textSelectionOffClears() async throws {
+        let content = EmailContent(html: #"<p id="p">Visit https://other.example/ today</p>"#)
+        let host = UIHostingController(rootView: EmailHTMLView(content: content))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        func webView(in view: UIView) -> WKWebView? {
+            (view as? WKWebView) ?? view.subviews.lazy.compactMap(webView).first
+        }
+        let web = try #require(webView(in: host.view))
+        try await waitUntil {
+            _ = try? await web.evaluateJavaScript("0")
+            return try await web.evaluateJavaScript("document.getElementById('p') !== null") as? Bool == true
+        }
+        _ = try await web.evaluateJavaScript("getSelection().selectAllChildren(document.getElementById('p')); 0")
+        #expect(try await web.evaluateJavaScript("getSelection().rangeCount") as? Int == 1)
+        host.rootView = EmailHTMLView(content: content, allowsTextSelection: false)
+        host.view.layoutIfNeeded()
+        try await waitUntil {
+            try await web.evaluateJavaScript("getSelection().rangeCount") as? Int == 0
+        }
+        #expect(try await web.evaluateJavaScript("getSelection().rangeCount") as? Int == 0)
+    }
+
     @Test("A page as deep as WebKit builds renders, and a deeper one is shown as text")
     func depthLimit() async throws {
         for (levels, rendered) in [(500, true), (600, false)] {

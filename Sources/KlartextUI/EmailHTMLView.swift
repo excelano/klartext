@@ -93,7 +93,13 @@ public struct EmailHTMLView: UIViewRepresentable {
     }
 
     public func updateUIView(_ webView: WKWebView, context: Context) {
-        webView.configuration.preferences.isTextInteractionEnabled = allowsTextSelection
+        let preferences = webView.configuration.preferences
+        if preferences.isTextInteractionEnabled != allowsTextSelection {
+            preferences.isTextInteractionEnabled = allowsTextSelection
+            if !allowsTextSelection {
+                webView.evaluateJavaScript("getSelection().removeAllRanges()")
+            }
+        }
         context.coordinator.onLink = onLink
         context.coordinator.onLoad = onLoad
         context.coordinator.render(
