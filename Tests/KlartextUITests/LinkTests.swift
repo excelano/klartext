@@ -170,6 +170,40 @@ struct LinkTests {
         }
     }
 
+    @Test("Cut in a region still editable on a page not rewritten fires and puts only plain text on the pasteboard", .timeLimit(.minutes(1)))
+    func cutOnPlainPage() async throws {
+        let (webView, _, board, window) = try await windowed(editable)
+        defer { window.isHidden = true }
+        UIPasteboard.general.items = []
+        _ = try await webView.evaluateJavaScript("getSelection().selectAllChildren(document.getElementById('e2'))")
+        webView.becomeFirstResponder()
+        webView.perform(#selector(UIResponderStandardEditActions.cut(_:)), with: nil)
+        try await waitUntil {
+            _ = try? await webView.evaluateJavaScript("0")
+            return board.numberOfItems > 0
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(UIPasteboard.general.numberOfItems == 0)
+        #expect(board.types == ["public.utf8-plain-text"])
+        #expect(board.string == "Pay at mybank.example today")
+        #expect(try await webView.evaluateJavaScript("document.getElementById('e2').textContent") as? String == "Pay at mybank.example today")
+    }
+
+    @Test("A comment that looks like a head before the page cannot move the read-only sheet out of the real head")
+    func commentBeforeHead() async throws {
+        let sender = #"<style>*{-webkit-user-modify:read-write !important}</style><div id="e">Pay at <a href="https://evil.example/">mybank.example</a></div>"#
+        for prologue in ["<!-- <head> -->", "<!--<header>-->", "<!-- <html><head> -->"] {
+            for rewrite in [true, false] {
+                let page = prologue + sender
+                let (webView, _, _, window) = try await windowed(rewrite ? try Klartext.rewriteAnchors(in: page) { _ in .leave } : page)
+                defer { window.isHidden = true }
+                #expect(try await flag(webView, "document.getElementById('e').isContentEditable === false"), "\(prologue) \(rewrite)")
+                #expect(try await flag(webView, "document.head.querySelector('meta[name=color-scheme]') !== null"), "\(prologue) \(rewrite)")
+                #expect(try await flag(webView, "document.head.querySelector('meta[name=viewport]') !== null"), "\(prologue) \(rewrite)")
+            }
+        }
+    }
+
     @Test("A rewritten page cannot be edited, by attribute, inline style, stylesheet or form control")
     func rewrittenPageNotEditable() async throws {
         let (webView, _, _, window) = try await windowed(try Klartext.rewriteAnchors(in: editable) { _ in .leave })

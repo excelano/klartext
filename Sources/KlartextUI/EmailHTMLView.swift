@@ -261,17 +261,8 @@ public struct EmailHTMLView: UIViewRepresentable {
                 // mail that supplies its own background still wins (no !important).
                 + #"<meta name="color-scheme" content="light">"#
                 + "<style>img,video{max-width:100%;height:auto;}html,body{background:#fff;}body{margin:0;-webkit-text-size-adjust:100%;}</style>"
-                + "<style>@layer klartext-\(Klartext.markToken)-page{*,*::before,*::after{-webkit-user-modify:read-only !important;user-modify:read-only !important;}}</style>"
-
-            // Slip the head into the document where one belongs, or wrap a bare
-            // fragment in a minimal document.
-            if let r = html.range(of: "<head[^>]*>", options: [.regularExpression, .caseInsensitive]) {
-                return html.replacingCharacters(in: r, with: String(html[r]) + head)
-            }
-            if let r = html.range(of: "<html[^>]*>", options: [.regularExpression, .caseInsensitive]) {
-                return html.replacingCharacters(in: r, with: String(html[r]) + "<head>\(head)</head>")
-            }
-            return "<!DOCTYPE html><html><head>\(head)</head><body>\(html)</body></html>"
+                + "<style>\(Klartext.readOnlySheet)</style>"
+            return Klartext.inserting(head, intoHeadOf: html)
         }
 
         /// Once the page is laid out, zoom it to fit when its content is wider than
@@ -356,7 +347,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         /// Whether the page is one `rewriteAnchors` wrote, whose every link holds the
         /// text it was judged by.
         private var isRewritten: Bool {
-            lastHTML?.contains(Klartext.judgedTextAttribute) == true
+            lastHTML?.contains(Klartext.pageLayer) == true
         }
 
         /// The text every link to `url` was judged by, when they all agree; nil when

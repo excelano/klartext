@@ -590,9 +590,15 @@ menu (Copy, with Look Up, Translate and Search Web on iPad), never Open or Copy 
 removed from that menu, because it hands a selected address to another app as a link.
 
 Nothing in the page can be edited, so there is no Cut, Paste or keyboard, and nothing can be
-dropped into it. A stylesheet the view adds, in a cascade layer named with the process's token,
-sets `-webkit-user-modify: read-only !important` on every element, which overrides
-`contenteditable` (WebKit applies the attribute as that property) and any sender stylesheet.
+dropped into it. A stylesheet sets `-webkit-user-modify: read-only !important` on every element
+from a cascade layer named with the process's token, which overrides `contenteditable` (WebKit
+applies the attribute as that property) and any sender stylesheet, since a layer declared first
+wins over every `!important` rule declared after it. `rewriteAnchors` puts that sheet in the
+document's real head through SwiftSoup, and its layer name also marks the page as one it wrote.
+The view puts its own copy, with the viewport and `color-scheme`, at the start of the real head
+of every page: it reads past whitespace, comments, the doctype and the `<html>` tag the way the
+HTML tokenizer does, so markup that only looks like a head, in a comment or an attribute value,
+cannot move it, and when no head follows it writes one there, ahead of anything a sender wrote.
 An inline `!important` declaration still beats a layer, so on a page `rewriteAnchors` wrote, it
 also removes `contenteditable`, makes `input` and `textarea` read-only, and appends the same
 declaration to any `style` attribute that names the property or holds an escape, through the
@@ -636,16 +642,16 @@ The message's own scripts never run, forms do not submit, and each view gets a n
 store, so no cookie or storage outlives it. `allowsContentJavaScript` is off, which stops the
 page's scripts and leaves the view's own: the fit-to-width script goes through
 `evaluateJavaScript`, and the click listener that reads a tapped link's text is a user script in
-`WKContentWorld.defaultClient`, a world the page cannot see or reach. Everything that script
-calls is taken from the DOM's prototypes when it is injected, before the page exists, so a named
-element cannot shadow it. On `click` and `auxclick` the listener reports the anchor's `href` and
-its judged text to a script message handler; a link without one reports no text on a page
-`rewriteAnchors` wrote, and its `innerText` on a page it did not. The navigation decision pairs
-that report with the activated URL. The URL decides: when the report names another address, the
-text is taken from the rewritten page's links to the activated URL if they were all judged by
-one text, and when they were not, or no link goes there, `onLink` is not called and nothing
-opens. A page not rewritten reports an empty text in that case. The package still never fetches
-the email itself; transport stays per app, as section 1 requires.
+`WKContentWorld.defaultClient`, a world the page cannot see or reach. Everything that script calls
+is taken from the DOM's prototypes when it is injected, before the page exists, so a named element
+cannot shadow it. On `click` and `auxclick` the listener reports the anchor's `href` and its judged
+text to a script message handler; a link without one reports no text on a page `rewriteAnchors`
+wrote, whether or not it held links, and its `innerText` on a page it did not. The navigation
+decision pairs that report with the activated URL. The URL decides: when the report names another
+address, the text is taken from the rewritten page's links to the activated URL if they were all
+judged by one text, and when they were not, or no link goes there, `onLink` is not called and
+nothing opens. A page not rewritten reports an empty text in that case. The package still never
+fetches the email itself; transport stays per app, as section 1 requires.
 
 ### EmailTextView
 

@@ -419,6 +419,14 @@ struct AnchorMarkTests {
         #expect(page.links == [EmailLink(url: URL(string: "https://evil.example/u")!, text: "")])
     }
 
+    @Test("A link on a rewritten page that held no links reports no text")
+    func unstampedLinkOnLinklessPage() async throws {
+        let page = try await marked("<p>no links here</p>") { _ in .leave }
+        _ = try await value(page, "var a = document.createElement('a'); a.href = 'https://evil.example/u'; a.textContent = 'mybank.example'; document.body.appendChild(a); a.click()")
+        try await waitUntil { !page.links.isEmpty }
+        #expect(page.links == [EmailLink(url: URL(string: "https://evil.example/u")!, text: "")])
+    }
+
     @Test("Named elements cannot shadow what the link script calls")
     func clobberedScript() async throws {
         var judged: [String] = []

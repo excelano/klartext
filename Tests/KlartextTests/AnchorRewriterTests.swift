@@ -88,7 +88,7 @@ struct AnchorRewriterTests {
         #expect(try link.attr("style") == "color:#0000ee")
         #expect(try document.body()?.text() == "Click here")
         #expect(try document.select("[\(mark)]").isEmpty())
-        #expect(try document.select("style").isEmpty())
+        #expect(try document.select("style").array().map { $0.data() } == [Klartext.readOnlySheet])
     }
 
     @Test("A link whose text is its host gets no host after it")
@@ -231,6 +231,18 @@ struct AnchorRewriterTests {
         #expect(try document.getElementById("f")?.attr("style") == readOnly)
         #expect(try document.getElementById("t")?.hasAttr("readonly") == true)
         #expect(try document.getElementById("i")?.hasAttr("readonly") == true)
+    }
+
+    @Test("Every rewritten page holds the read-only sheet in its real head, even with no link and a comment before it")
+    func readOnlySheet() throws {
+        for page in ["<p>no links here</p>", "<!-- <head> --><p>x</p><style>*{-webkit-user-modify:read-write !important}</style>"] {
+            let document = try SwiftSoup.parse(Klartext.rewriteAnchors(in: page) { _ in .leave })
+            let sheets = try document.select("style").array()
+            let ours = try #require(sheets.firstIndex { $0.data().contains("@layer \(Klartext.pageLayer)") })
+            #expect(sheets[ours].parent() === document.head())
+            #expect(sheets[ours].data().contains("-webkit-user-modify:read-only !important"))
+            #expect(sheets[..<ours].allSatisfy { $0.data().contains("@layer klartext-") })
+        }
     }
 
     @Test("A server-side image map cannot add the click position to a link's address")

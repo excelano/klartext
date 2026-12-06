@@ -27,7 +27,11 @@ enum AnchorRewriter {
                 try anchor.attr(Klartext.judgedTextAttribute, facts.text)
                 try writer.apply(decide(facts), to: anchor, index: facts.index)
             }
-            if writer.marked, let head = document.head() {
+            guard let head = document.head() else { throw RewriteError.unreadableHTML }
+            let readOnly = try Element(Tag.valueOf("style"), "")
+            try readOnly.appendChild(DataNode(Array(Klartext.readOnlySheet.utf8), []))
+            try head.prependChild(readOnly)
+            if writer.marked {
                 let sheet = try Element(Tag.valueOf("style"), "")
                 try sheet.appendChild(DataNode(Array(writer.sheet.utf8), []))
                 try head.prependChild(sheet)
