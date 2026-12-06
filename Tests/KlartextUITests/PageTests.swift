@@ -58,6 +58,23 @@ struct PageTests {
         #expect(text.contains("Foot of the page"))
     }
 
+    @Test("A page that takes long to prepare is prepared off the main thread, and the newest page wins")
+    func preparedOffMain() async throws {
+        let (webView, coordinator, loads) = view()
+        let pixel = #"<img width="1" height="1" src="https://t.example/p.gif" srcset="https://t.example/p.gif 1x" href="https://t.example/p.gif" xlink:href="https://t.example/p.gif">"#
+        let slow = String(repeating: "<div>", count: 505) + String(repeating: pixel, count: 12000)
+        let start = ContinuousClock.now
+        coordinator.render(html: slow, allowRemoteContent: true, in: webView)
+        let held = ContinuousClock.now - start
+        coordinator.render(html: #"<p id="newest">Newest</p>"#, allowRemoteContent: false, in: webView)
+        try await waitUntil(webView) { !loads.pages.isEmpty }
+        try await Task.sleep(for: .seconds(3))
+        print("render held the main thread for \(held)")
+        #expect(held < .milliseconds(200))
+        #expect(loads.pages.count == 1)
+        #expect(try await webView.evaluateJavaScript("document.getElementById('newest') !== null") as? Bool == true)
+    }
+
     @Test("A page that has been replaced can no longer be read, and the new one is handed over")
     func replacedPage() async throws {
         let (webView, coordinator, loads) = view()

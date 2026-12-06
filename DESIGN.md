@@ -622,9 +622,10 @@ view puts its own copy, with the viewport and `color-scheme`, first in the head 
 through SwiftSoup as well: the page is parsed, the view's elements are prepended to the head the
 parser built, and the document is serialized again, so WebKit parses SwiftSoup's output and never a
 string the view spliced into the sender's markup. A page SwiftSoup cannot parse is shown as text,
-and so is one the view cannot prepare within the same two-second limit, and one with an element or
-comment nested deeper than 512 levels, counting `<html>`: WebKit's parser puts one deeper beside
-its parent, closing the parent early, so the tree it builds is not the one SwiftSoup judged.
+and so is one the view cannot prepare within the same two-second limit, which it works on off the
+main thread, loading only the newest page it was given, and one with an element or comment nested
+deeper than 512 levels, counting `<html>`: WebKit's parser puts one deeper beside its parent,
+closing the parent early, so the tree it builds is not the one SwiftSoup judged.
 Before a page is written out, by `rewriteAnchors`, `insertLink` or the view, every `noscript` is
 removed with its content, which is markup to a parser with scripting off and text to one with it
 on, and which WebKit does not display, as is a raw text element inside SVG or MathML that holds a

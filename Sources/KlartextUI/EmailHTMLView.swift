@@ -118,7 +118,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         return Self.textDocument(content.plainText ?? "")
     }
 
-    fileprivate static func textDocument(_ text: String) -> String {
+    nonisolated fileprivate static func textDocument(_ text: String) -> String {
         let escaped = text.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
@@ -148,6 +148,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         private(set) var load = 0
         private(set) var navigation: WKNavigation?
         private var terminations = 0
+        private var preparing = 0
 
         static let linkMessage = "klartextLink"
         static let copyMessage = "klartextCopy"
@@ -234,7 +235,20 @@ public struct EmailHTMLView: UIViewRepresentable {
             lastIdentity = identity
             terminations = 0
 
-            let document = Self.prepared(html, allowRemoteContent: allowRemoteContent)
+            preparing += 1
+            let ticket = preparing
+            Task { [weak webView] in
+                let document = await Task.detached(priority: .userInitiated) {
+                    Self.prepared(html, allowRemoteContent: allowRemoteContent)
+                }.value
+                guard let webView, ticket == self.preparing else { return }
+                self.show(document, html: html, allowRemoteContent: allowRemoteContent, in: webView)
+            }
+        }
+
+        /// Loads a prepared page under the content rules for remote images, or the
+        /// message as text when it could not be prepared.
+        private func show(_ document: String?, html: String, allowRemoteContent: Bool, in webView: WKWebView) {
             let controller = webView.configuration.userContentController
             controller.removeAllContentRuleLists()
 
@@ -245,13 +259,27 @@ public struct EmailHTMLView: UIViewRepresentable {
                 forIdentifier: identifier,
                 encodedContentRuleList: rules
             ) { ruleList, _ in
-                self.load += 1
                 guard let ruleList, let document else {
-                    self.navigation = webView.loadHTMLString(EmailHTMLView.textDocument(Klartext.plainText(fromHTML: html)), baseURL: nil)
+                    self.showText(of: html, in: webView)
                     return
                 }
+                self.load += 1
                 controller.add(ruleList)
                 self.navigation = webView.loadHTMLString(document, baseURL: nil)
+            }
+        }
+
+        /// Loads the message as text, read from its HTML off the main thread.
+        private func showText(of html: String, in webView: WKWebView) {
+            preparing += 1
+            let ticket = preparing
+            Task { [weak webView] in
+                let text = await Task.detached(priority: .userInitiated) {
+                    EmailHTMLView.textDocument(Klartext.plainText(fromHTML: html))
+                }.value
+                guard let webView, ticket == self.preparing else { return }
+                self.load += 1
+                self.navigation = webView.loadHTMLString(text, baseURL: nil)
             }
         }
 
@@ -261,7 +289,8 @@ public struct EmailHTMLView: UIViewRepresentable {
         /// device-width viewport (only when the mail doesn't set its own, so
         /// responsive emails keep theirs) plus a little CSS so wide images shrink
         /// to fit rather than spilling past the edge. Nil when the page cannot be
-        /// parsed, and the message is then shown as text.
+        /// parsed or prepared within the time limit, and the message is then shown
+        /// as text. Runs off the main thread.
         nonisolated static func prepared(_ html: String, allowRemoteContent: Bool) -> String? {
             let head =
                 // Render light: declare the page light-only so WebKit won't auto-
@@ -341,8 +370,7 @@ public struct EmailHTMLView: UIViewRepresentable {
                 render(html: html, allowRemoteContent: allowRemoteContent, identity: lastIdentity, in: webView)
                 terminations = 1
             case 2:
-                load += 1
-                navigation = webView.loadHTMLString(EmailHTMLView.textDocument(Klartext.plainText(fromHTML: html)), baseURL: nil)
+                showText(of: html, in: webView)
             default:
                 break
             }
