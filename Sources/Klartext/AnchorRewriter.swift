@@ -38,7 +38,7 @@ enum AnchorRewriter {
                 try sheet.appendChild(DataNode(Array(writer.sheet.utf8), []))
                 try head.prependChild(sheet)
             }
-            return try serialized(document)
+            return try serialized(document, from: html)
         } catch {
             throw RewriteError.unreadableHTML
         }
@@ -76,7 +76,7 @@ enum AnchorRewriter {
                 try chip.appendChild(link)
                 try after.after(chip)
             }
-            return try serialized(document)
+            return try serialized(document, from: html)
         } catch {
             throw RewriteError.unreadableHTML
         }
@@ -211,9 +211,25 @@ enum AnchorRewriter {
         }.joined()
     }
 
-    static func serialized(_ document: Document) throws -> String {
+    /// How much larger than its input a page may be written out: a link's mark
+    /// style on every element under it can grow a small page past what WebKit lays
+    /// out in reasonable time, and costs little enough to fit in the time limit.
+    static let maximumGrowth = 64
+    static let growthAllowance = 65_536
+    static let maximumOutput = 16 << 20
+
+    /// Writes the page out, refusing it when it grew past the limits above.
+    static func serialized(_ document: Document, from input: String) throws -> String {
         document.outputSettings().prettyPrint(pretty: false).escapeMode(.xhtml)
-        return try document.outerHtml()
+        let output = try document.outerHtml()
+        try checkGrowth(input: input.utf8.count, output: output.utf8.count)
+        return output
+    }
+
+    static func checkGrowth(input: Int, output: Int) throws {
+        if output > maximumOutput || output > input * maximumGrowth + growthAllowance {
+            throw RewriteError.unreadableHTML
+        }
     }
 }
 

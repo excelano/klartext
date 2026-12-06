@@ -176,6 +176,23 @@ struct PageDocumentTests {
         }
     }
 
+    @Test("A page written out far larger than it came in is refused")
+    func outputGrowth() {
+        let html = #"<a href="https://e.example/">"# + String(repeating: "<br>", count: 20000) + "</a>"
+        #expect(throws: RewriteError.unreadableHTML) {
+            try Klartext.rewriteAnchors(in: html, timeLimit: .seconds(120)) { _ in .mark(after: nil) }
+        }
+        #expect(throws: Never.self) { try Klartext.rewriteAnchors(in: html, timeLimit: .seconds(120)) { _ in .leave } }
+    }
+
+    @Test("Output is refused past 64 times its input plus 64 KB, or past 16 MB")
+    func outputLimits() {
+        #expect(throws: Never.self) { try AnchorRewriter.checkGrowth(input: 100, output: 100 * 64 + 65_536) }
+        #expect(throws: RewriteError.unreadableHTML) { try AnchorRewriter.checkGrowth(input: 100, output: 100 * 64 + 65_537) }
+        #expect(throws: Never.self) { try AnchorRewriter.checkGrowth(input: 1 << 20, output: 16 << 20) }
+        #expect(throws: RewriteError.unreadableHTML) { try AnchorRewriter.checkGrowth(input: 1 << 20, output: (16 << 20) + 1) }
+    }
+
     @Test("A time limit already spent refuses even a small page")
     func spentLimit() {
         let html = #"<p><a href="https://e.example/"><img src="data:x"></a></p>"#

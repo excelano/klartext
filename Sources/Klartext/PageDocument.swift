@@ -31,7 +31,7 @@ extension Klartext {
             if try document.select("meta[name=viewport]").isEmpty() {
                 try documentHead.prepend(viewport)
             }
-            return try AnchorRewriter.serialized(document)
+            return try AnchorRewriter.serialized(document, from: html)
         } catch {
             throw RewriteError.unreadableHTML
         }
