@@ -63,5 +63,5 @@ extension Klartext {
 
     package static var markAttribute: String { "data-klartext-" + markToken }
 
-    package static var originalTextAttribute: String { markAttribute + "-text" }
+    package static var judgedTextAttribute: String { markAttribute + "-text" }
 }

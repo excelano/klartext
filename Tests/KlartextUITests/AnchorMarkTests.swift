@@ -349,6 +349,68 @@ struct AnchorMarkTests {
         #expect(page.links.first == EmailLink(url: URL(string: "https://evil.example/account")!, text: "Verify"))
     }
 
+    @Test("A tap reports the text its link was judged by, hidden text and all")
+    func tapReportsJudgedText() async throws {
+        var judged: [String] = []
+        let page = try await marked(#"""
+        <p><a id="l0" href="https://fernweh.example/">evil<span style="display:none"> </span>.example</a></p>
+        <p><a id="l1" href="https://evil.example/"><span style="display:none">x</span>mybank.example</a></p>
+        <p><a id="l2" href="https://evil.example/q">mybank.example<span style="display:none">evil.example</span></a></p>
+        <p><a id="l3" href="https://evil.example/r">a<!-- note -->b<style>p{}</style><br>c</a></p>
+        <p><a id="l4" href="https://evil.example/s">  Fish &amp;
+         chips </a></p>
+        """#) { facts in
+            judged.append(facts.text)
+            return facts.index == 1 ? .mark(after: " (evil.example)") : .leave
+        }
+        #expect(judged.count == 5)
+        for index in judged.indices {
+            page.links = []
+            _ = try await value(page, "document.getElementById('l\(index)').click()")
+            try await waitUntil { !page.links.isEmpty }
+            #expect(page.links.map(\.text) == [judged[index]], "link \(index)")
+        }
+    }
+
+    private final class Activation: WKNavigationAction {
+        private let url: URL
+        init(_ url: URL) { self.url = url; super.init() }
+        override var navigationType: WKNavigationType { .linkActivated }
+        override var request: URLRequest { URLRequest(url: url) }
+    }
+
+    @Test("A followed link no click reported takes the text of the one link with its address, or opens nothing")
+    func navigationWithoutClick() async throws {
+        let page = try await marked(#"""
+        <a href="https://one.example/">alpha</a>
+        <a href="https://two.example/">beta</a><a href="https://two.example/">gamma</a>
+        <a href="https://three.example/">same</a><a href="https://three.example/">same</a>
+        """#) { _ in .leave }
+        func follow(_ address: String) async throws -> [EmailLink] {
+            page.links = []
+            page.coordinator.webView(page.webView, decidePolicyFor: Activation(URL(string: address)!)) { _ in }
+            try await waitUntil { !page.links.isEmpty }
+            try await Task.sleep(for: .milliseconds(300))
+            return page.links
+        }
+        #expect(try await follow("https://one.example/") == [EmailLink(url: URL(string: "https://one.example/")!, text: "alpha")])
+        #expect(try await follow("https://three.example/") == [EmailLink(url: URL(string: "https://three.example/")!, text: "same")])
+        #expect(try await follow("https://two.example/") == [])
+        #expect(try await follow("https://four.example/") == [])
+    }
+
+    @Test("A click on a server-side image map follows its link's own address with its judged text")
+    func imageMapClick() async throws {
+        var judged: [String] = []
+        let page = try await marked(#"<a href="https://evil.example/">Pay <img id="map" ismap width="40" height="40" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>"#) { facts in
+            judged.append(facts.text)
+            return .leave
+        }
+        _ = try await value(page, "var r = document.getElementById('map').getBoundingClientRect(); document.getElementById('map').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 10}))")
+        try await waitUntil { !page.links.isEmpty }
+        #expect(page.links == [EmailLink(url: URL(string: "https://evil.example/")!, text: judged.first ?? "-")])
+    }
+
     @Test("A message cannot forge the text a tap reports")
     func forgedOriginalText() async throws {
         let page = try await shown(#"<a id="link" href="https://evil.example/" data-klartext-text="paypal.com">Pay</a><p id="end"></p>"#)

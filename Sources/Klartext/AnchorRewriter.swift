@@ -24,6 +24,7 @@ enum AnchorRewriter {
             let facts = try anchors.enumerated().map { index, anchor in try Self.facts(anchor, index: index) }
             let writer = MarkWriter(style: style, body: try body(of: document))
             for (anchor, facts) in zip(anchors, facts) {
+                try anchor.attr(Klartext.judgedTextAttribute, facts.text)
                 try writer.apply(decide(facts), to: anchor, index: facts.index)
             }
             if writer.marked, let head = document.head() {
@@ -113,6 +114,7 @@ enum AnchorRewriter {
             try use.remove()
         }
         try document.select("img[usemap]").removeAttr("usemap")
+        try document.select("img[ismap]").removeAttr("ismap")
         try document.select("area").removeAttr("href")
         try document.select("template").removeAttr("shadowrootmode").removeAttr("shadowroot")
         for element in try document.select("math, math *").array() where element.tagName() != "a" {
@@ -188,7 +190,6 @@ private final class MarkWriter {
                 try lock(image, index: index)
             }
         case .replaceText(let text, let marked):
-            try anchor.attr(Klartext.originalTextAttribute, AnchorRewriter.allText(anchor))
             try anchor.empty()
             try anchor.appendChild(TextNode(text, nil))
             if marked {

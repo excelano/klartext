@@ -174,6 +174,47 @@ struct AnchorRewriterTests {
         #expect(try document.select("img").first()?.attr("style") == "")
     }
 
+    @Test("Every link holds the text it was judged by, whatever was decided for it")
+    func judgedTextStamped() throws {
+        var judged: [String] = []
+        let document = try rewritten(#"""
+        <a href="https://fernweh.example/">evil<span style="display:none"> </span>.example</a>
+        <a href="https://evil.example/"><span style="display:none">x</span>mybank.example</a>
+        <a href="https://evil.example/q">mybank.example<span style="display:none">evil.example</span></a>
+        <a href="https://evil.example/r">a<!-- note -->b<style>p{}</style></a>
+        <a href="https://evil.example/s"><img src="cid:a"></a>
+        <svg><a href="https://evil.example/t"><text>svg</text></a></svg>
+        """#) { facts in
+            judged.append(facts.text)
+            switch facts.index {
+            case 0: return .leave
+            case 1: return .mark(after: " (evil.example)")
+            case 2: return .replaceText("evil.example/q", marked: true)
+            case 4: return .lock
+            default: return .mark(after: nil)
+            }
+        }
+        let stamped = try document.select("a").array().map { try $0.attr(Klartext.judgedTextAttribute) }
+        #expect(judged == ["evil .example", "xmybank.example", "mybank.exampleevil.example", "abp{}", "", "svg"])
+        #expect(stamped == judged)
+        #expect(try document.select("a").array().allSatisfy { $0.hasAttr(Klartext.judgedTextAttribute) })
+    }
+
+    @Test("A message cannot write the text a link was judged by")
+    func judgedTextForged() throws {
+        let attribute = Klartext.judgedTextAttribute
+        let document = try rewritten(#"<a href="https://evil.example/" \#(attribute)="paypal.com" data-klartext-text="paypal.com">Pay</a>"#) { _ in .leave }
+        let link = try #require(try document.select("a").first())
+        #expect(try link.attr(attribute) == "Pay")
+        #expect(!link.hasAttr("data-klartext-text"))
+    }
+
+    @Test("A server-side image map cannot add the click position to a link's address")
+    func ismapRemoved() throws {
+        let document = try rewritten(#"<a href="https://evil.example/"><img src="cid:a" ismap></a>"#) { _ in .leave }
+        #expect(try document.select("img").first()?.hasAttr("ismap") == false)
+    }
+
     @Test("Links shown as their addresses read the caller's text and keep the old text for the tap")
     func replacedText() throws {
         let document = try rewritten(#"""
@@ -190,8 +231,8 @@ struct AnchorRewriterTests {
         let links = try document.select("a").array()
         #expect(try links.map { try $0.text() } == ["evil.example/account/verify", "good.example", ""])
         #expect(try links[0].select("b").isEmpty())
-        #expect(try links[0].attr(Klartext.originalTextAttribute) == "Verify")
-        #expect(try links[1].attr(Klartext.originalTextAttribute) == "Home")
+        #expect(try links[0].attr(Klartext.judgedTextAttribute) == "Verify")
+        #expect(try links[1].attr(Klartext.judgedTextAttribute) == "Home")
         #expect(try isMarked(links[0]))
         #expect(try !isMarked(links[1]))
         #expect(try !(document.body()?.text() ?? "").contains("(evil.example)"))
@@ -246,9 +287,10 @@ struct AnchorRewriterTests {
         <span data-klartext-lock="lock" DATA-KLARTEXT-X="1">x</span>
         <a href="https://e.example/" data-klartext-\#(Klartext.markToken)-text="paypal.com">Go</a></p>
         """#) { _ in .leave }
-        #expect(try document.select("*").array().allSatisfy { element in
-            !(element.getAttributes()?.asList() ?? []).contains { $0.getKey().lowercased().hasPrefix("data-klartext-") }
-        })
+        let left = try document.select("*").array().flatMap { element in
+            (element.getAttributes()?.asList() ?? []).filter { $0.getKey().lowercased().hasPrefix("data-klartext-") }
+        }
+        #expect(left.map { [$0.getKey(), $0.getValue()] } == [[Klartext.judgedTextAttribute, "Go"]])
         #expect(try document.select("#own").first()?.attr("style") == "color:#0000ee")
     }
 

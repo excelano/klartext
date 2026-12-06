@@ -120,17 +120,32 @@ public struct EmailHTMLView: UIViewRepresentable {
         static let linkMessage = "klartextLink"
 
         static let linkScript = """
-        document.addEventListener('click', function (event) {
-          var anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
-          if (anchor) {
-            var original = anchor.getAttribute('\(Klartext.originalTextAttribute)');
+        (function () {
+          function link(anchor) {
             var raw = typeof anchor.href === 'string' ? anchor.href : (anchor.href ? anchor.href.animVal : anchor.getAttribute('href'));
             var href;
             try { href = new URL(raw, document.baseURI).href; } catch (error) { href = raw; }
-            var shown = anchor.innerText !== undefined ? anchor.innerText : anchor.textContent;
-            window.webkit.messageHandlers.\(linkMessage).postMessage({ href: href, text: original !== null ? original : (shown || '') });
+            return { href: href, judged: anchor.getAttribute('\(Klartext.judgedTextAttribute)') };
           }
-        }, true);
+          function report(event) {
+            var anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+            if (!anchor) { return; }
+            var found = link(anchor);
+            var shown = anchor.innerText !== undefined ? anchor.innerText : anchor.textContent;
+            window.webkit.messageHandlers.\(linkMessage).postMessage(
+              found.judged !== null ? { href: found.href, text: found.judged, judged: true } : { href: found.href, text: shown || '', judged: false });
+          }
+          document.addEventListener('click', report, true);
+          document.addEventListener('auxclick', report, true);
+          window.klartextJudgedTexts = function (address) {
+            var texts = [];
+            document.querySelectorAll('a[href]').forEach(function (anchor) {
+              var found = link(anchor);
+              if (found.href === address) { texts.push(found.judged); }
+            });
+            return texts;
+          };
+        })();
         """
 
         private static let blockAllRules = """
@@ -229,8 +244,23 @@ public struct EmailHTMLView: UIViewRepresentable {
             guard let body = message.body as? [String: Any],
                   let href = body["href"] as? String,
                   let url = URL(string: href) else { return }
-            let text = (body["text"] as? String ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            tappedLink = EmailLink(url: url, text: text)
+            let text = body["text"] as? String ?? ""
+            let judged = body["judged"] as? Bool == true
+            tappedLink = EmailLink(url: url, text: judged ? text : text.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+        }
+
+        /// The text every link to `url` was judged by, when they all agree; nil when
+        /// no link goes there or links that do were judged by different texts.
+        private static func judgedText(of url: URL, in webView: WKWebView) async -> String? {
+            let found = try? await webView.callAsyncJavaScript(
+                "return klartextJudgedTexts(address)",
+                arguments: ["address": url.absoluteString],
+                contentWorld: .defaultClient
+            )
+            guard let texts = (found as? [Any])?.map({ $0 as? String }),
+                  let first = texts.first, let text = first,
+                  texts.allSatisfy({ $0 == text }) else { return nil }
+            return text
         }
 
         public func webView(
@@ -244,10 +274,19 @@ public struct EmailHTMLView: UIViewRepresentable {
                 let tapped = tappedLink
                 tappedLink = nil
                 guard let url = navigationAction.request.url else { return }
-                if let onLink {
-                    onLink(EmailLink(url: url, text: tapped?.url == url ? tapped?.text ?? "" : ""))
-                } else {
+                guard let onLink else {
                     UIApplication.shared.open(url)
+                    return
+                }
+                if let tapped, tapped.url == url {
+                    onLink(tapped)
+                } else if lastHTML?.contains(Klartext.judgedTextAttribute) == true {
+                    Task { [weak webView] in
+                        guard let webView, let text = await Self.judgedText(of: url, in: webView) else { return }
+                        onLink(EmailLink(url: url, text: text))
+                    }
+                } else {
+                    onLink(EmailLink(url: url, text: ""))
                 }
             case .formSubmitted, .formResubmitted:
                 decisionHandler(.cancel)

@@ -243,7 +243,8 @@ public extension Klartext {
 address WebKit will follow. It removes `<base>`, so no relative address resolves anywhere;
 writes each `<a>`'s `href` the way the URL parser reads it, without tab, line feed or carriage
 return and without control characters or spaces at either end; turns an SVG link's `xlink:href`
-into `href`; drops `href` from `<area>` and from MathML elements other than `<a>`; and removes
+into `href`; drops `href` from `<area>` and from MathML elements other than `<a>`, and `ismap`
+from images, which would add the click's position to the address; and removes
 elements that make a second document or replace this one: `iframe`, `frame`, `frameset`,
 `object`, `embed`, `applet`, `portal`, `fencedframe`, `meta` with `http-equiv`, and an SVG
 `<use>` that refers outside the page. SVG animation elements (`set`, `animate`, `animateMotion`,
@@ -293,9 +294,11 @@ the page.
 
 Every mark is named by an attribute whose name holds the process's random token. Before marking,
 `rewriteAnchors` removes every `data-klartext-*` attribute a sender wrote, so a message can
-neither forge a mark nor reach one with a selector. `replaceText` keeps the link's former text
-in a token-named attribute, and `EmailHTMLView` reports that text on a tap. For an SVG or MathML
-link the tap reports the address its `href` holds and its text content.
+neither forge a mark nor reach one with a selector. Every `<a href>` then gets a token-named
+attribute holding its `AnchorFacts.text`, whatever `decide` returns, and `EmailHTMLView` reports
+that text on a tap, so the app judges a tap by the same text, hidden parts included, that it
+judged the link by on the page. For a `replaceText` link that is the text it held before. For an
+SVG or MathML link the tap reports the address its `href` holds.
 
 `insertLink` adds `⧉ ` and a link after every image whose `src`, trimmed, matches `source`,
 inside a block `<span>`. An image inside a link gets the chip after its outermost link, and
@@ -536,7 +539,8 @@ public struct EmailHTMLView: UIViewRepresentable {
 // A tapped link, handed to `onLink`.
 public struct EmailLink: Sendable, Hashable {
     public let url: URL      // the activated URL as the page gave it
-    public let text: String  // the anchor's visible text, or the text `replaceText` took away; whitespace collapsed
+    public let text: String  // the text rewriteAnchors judged the link by, as it was; on a page
+                             // not rewritten, the anchor's visible text, whitespace collapsed
 }
 
 // The compact native render.
@@ -588,9 +592,13 @@ The message's own scripts never run, forms do not submit, and each view gets a n
 store, so no cookie or storage outlives it. `allowsContentJavaScript` is off, which stops the
 page's scripts and leaves the view's own: the fit-to-width script goes through
 `evaluateJavaScript`, and the click listener that reads a tapped link's text is a user script in
-`WKContentWorld.defaultClient`, a world the page cannot see or reach. The listener reports the
-anchor's `href` and text to a script message handler, and the navigation decision pairs that report
-with the activated URL. The package still never fetches the email itself; transport stays per app,
+`WKContentWorld.defaultClient`, a world the page cannot see or reach. On `click` and `auxclick` the
+listener reports the anchor's `href` and its judged text (or, on a page `rewriteAnchors` did not
+write, its `innerText`) to a script message handler, and the navigation decision pairs that report
+with the activated URL. The URL decides: when the report names another address, the text is taken
+from the rewritten page's links to the activated URL if they were all judged by one text, and when
+they were not, or no link goes there, `onLink` is not called and nothing opens. A page not rewritten
+reports an empty text in that case. The package still never fetches the email itself; transport stays per app,
 as section 1 requires.
 
 ### EmailTextView
