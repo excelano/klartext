@@ -123,6 +123,23 @@ public enum Klartext {
     public static func isImageAttachment(mimeType: String?, filename: String?) -> Bool {
         AttachmentClassifier.isImage(mimeType: mimeType, filename: filename)
     }
+
+    public static func rewriteAnchors(
+        in html: String,
+        style: AnchorMarkStyle = AnchorMarkStyle(),
+        _ decide: (AnchorFacts) -> AnchorRewrite
+    ) -> String {
+        AnchorRewriter.rewrite(html, style: style, decide)
+    }
+
+    public static func insertLink(
+        in html: String,
+        afterImageWithSource source: String,
+        href: String,
+        text: String
+    ) -> String {
+        AnchorRewriter.insertLink(html, afterImageWithSource: source, href: href, text: text)
+    }
 }
 
 public extension ParsedBody {

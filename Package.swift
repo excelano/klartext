@@ -27,7 +27,7 @@ let package = Package(
     ],
     dependencies: [
         // SwiftSoup is a private implementation detail: nothing outside the
-        // Klartext target may import it, and no SwiftSoup type crosses the
+        // Klartext target and its tests may import it, and no SwiftSoup type crosses the
         // public API. Swapping it later is a one package change.
         .package(url: "https://github.com/scinfu/SwiftSoup.git", from: "2.13.5"),
     ],
@@ -47,7 +47,7 @@ let package = Package(
         ),
         .testTarget(
             name: "KlartextTests",
-            dependencies: ["Klartext"],
+            dependencies: ["Klartext", "SwiftSoup"],
             resources: [.copy("Corpus")]
         ),
         .testTarget(

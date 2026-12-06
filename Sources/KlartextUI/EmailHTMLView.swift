@@ -123,7 +123,8 @@ public struct EmailHTMLView: UIViewRepresentable {
         document.addEventListener('click', function (event) {
           var anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
           if (anchor) {
-            window.webkit.messageHandlers.\(linkMessage).postMessage({ href: String(anchor.href), text: anchor.innerText || '' });
+            var original = anchor.getAttribute('\(Klartext.originalTextAttribute)');
+            window.webkit.messageHandlers.\(linkMessage).postMessage({ href: String(anchor.href), text: original !== null ? original : (anchor.innerText || '') });
           }
         }, true);
         """

@@ -199,6 +199,85 @@ header says. An "inline" part nobody references is a real attachment. No off the
 library does this HTML to parts join, and it is exactly what makes Blick's paperclip and
 Zirbe's attachment list correct rather than approximately right.
 
+### Marking links
+
+An app that judges links can have the page show its verdict before the first paint. The
+judgment stays in the app; Klartext does the DOM work and returns HTML for `EmailHTMLView`.
+
+```swift
+public struct AnchorFacts: Sendable, Equatable {
+    public let index: Int          // place among the page's <a href> elements, document order, from 0
+    public let href: String        // the attribute as written
+    public let text: String        // every text node inside, hidden ones and <style> text included
+    public let holdsElement: Bool  // a child that is not a text node (an element or a comment)
+    public let holdsImage: Bool    // an <img> at any depth
+}
+
+public enum AnchorRewrite: Sendable, Equatable {
+    case leave
+    case mark(after: String?)                      // marked, then `after` in the same style
+    case lock                                      // marked, with a badge over its first image
+    case replaceText(String, marked: Bool = false) // shows `text` in place of its content
+}
+
+public struct AnchorMarkStyle: Sendable, Equatable {
+    public var color: UInt32          // 0xRRGGBB, default 0xC62828
+    public var afterMinimumSize: Int  // px, default 15
+    public var badge: Badge           // size 20px, fill 0xFFD600, ink 0x212121 by default
+}
+
+public extension Klartext {
+    static func rewriteAnchors(
+        in html: String, style: AnchorMarkStyle = AnchorMarkStyle(),
+        _ decide: (AnchorFacts) -> AnchorRewrite
+    ) -> String
+
+    static func insertLink(
+        in html: String, afterImageWithSource source: String, href: String, text: String
+    ) -> String
+}
+```
+
+`rewriteAnchors` gathers the facts of every link before it changes anything, asks `decide`
+once per link in document order, and returns the page re-serialized by SwiftSoup. A marked link
+and every element inside it get the mark colour as `color` and `-webkit-text-fill-color` and
+bold weight, and the link itself `overflow: visible` and `text-overflow: clip`, all as inline
+`!important` declarations appended to the element's own `style`. A sender's `style` left open
+(an unclosed string, comment or bracket, or a trailing backslash) would swallow what follows it,
+so such a `style` is dropped from a marked element. The text after a link is a `<span>` placed
+right after it, styled the same way and pinned to stay inline, visible, unmoved and at least
+`afterMinimumSize` pixels. Inline declarations cannot reach pseudo-elements, so a marked page also
+gets a stylesheet, first in `<head>`, whose rules sit in a cascade layer named with the process's
+random token: a layer declared first wins over every other `!important` rule a sender writes,
+layered or not, whatever its specificity. It gives first letters and first lines the mark colour
+and removes generated content from the marks.
+
+A lock badge is a `<span>` at the end of `<body>`, drawn as a padlock in the badge colours, tied
+to the image by CSS anchor positioning (the image gets an inline `anchor-name`) so it sits on the
+image's top left corner at any width without changing the layout. When the image has no box, as
+with `display: none`, the badge falls back to a place far above the page and is not seen. Taps
+pass through it to the link. On a system without CSS anchor positioning the badge sits
+at the end of the page.
+
+Every mark is named by an attribute whose name holds the process's random token. Before marking,
+`rewriteAnchors` removes every `data-klartext-*` attribute a sender wrote, so a message can
+neither forge a mark nor reach one with a selector. `replaceText` keeps the link's former text in
+a token-named attribute, and `EmailHTMLView` reports that text on a tap.
+
+The rewrite also removes what would hold links it cannot reach or would let WebKit read the page
+differently from SwiftSoup: `iframe`, `object` and `embed` elements, `usemap` on images,
+`shadowrootmode` on templates, and any raw text element (`style`, `script`, `xmp`, `noembed`,
+`noframes`, `plaintext`) inside SVG or MathML whose text holds a `<`, which WebKit would read as
+markup. A `plaintext` element becomes a `pre`, so it cannot turn the rest of the page into text.
+
+`insertLink` adds `⧉ ` and a link after every image whose `src`, trimmed, matches `source`,
+inside a block `<span>`. An image inside a link gets the chip after its outermost link, and
+copies of the image sharing one link get one chip. It accepts only an `http` or `https` address
+and returns the page unchanged for any other, and when no image matches. Its link is an ordinary
+one, so a caller that judges links inserts first and rewrites after.
+
+Both functions return their input unchanged if SwiftSoup cannot parse it.
+
 ---
 
 ## 5. Seam detection: the markers
@@ -426,7 +505,7 @@ public struct EmailHTMLView: UIViewRepresentable {
 // A tapped link, handed to `onLink`.
 public struct EmailLink: Sendable, Hashable {
     public let url: URL      // the activated URL as the page gave it
-    public let text: String  // the anchor's visible text, whitespace collapsed; empty for an image link
+    public let text: String  // the anchor's visible text, or the text `replaceText` took away; whitespace collapsed
 }
 
 // The compact native render.

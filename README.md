@@ -41,6 +41,8 @@ parsed.preview()      // an aggressively cleaned single-glance gist
 
 Klartext.plainText(fromHTML:)   // HTML → readable text
 Klartext.replyQuoteTrailer(...) // "On <date>, <sender> wrote:" + quoted lines
+Klartext.rewriteAnchors(in: html) { facts in .mark(after: " (host)") } // mark links before render
+Klartext.insertLink(in: html, afterImageWithSource: src, href: url, text: host) // a link under an image
 ```
 
 Rendering, from `import KlartextUI` (re-exports Klartext, so this is the only

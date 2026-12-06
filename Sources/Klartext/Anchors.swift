@@ -1,0 +1,63 @@
+// Anchors.swift
+// Author: David M. Anderson
+// Built with AI assistance (Claude, Anthropic)
+
+import Foundation
+
+public struct AnchorFacts: Sendable, Equatable {
+    public let index: Int
+    public let href: String
+    public let text: String
+    public let holdsElement: Bool
+    public let holdsImage: Bool
+
+    public init(index: Int, href: String, text: String, holdsElement: Bool, holdsImage: Bool) {
+        self.index = index
+        self.href = href
+        self.text = text
+        self.holdsElement = holdsElement
+        self.holdsImage = holdsImage
+    }
+}
+
+public enum AnchorRewrite: Sendable, Equatable {
+    case leave
+    case mark(after: String?)
+    case lock
+    case replaceText(String, marked: Bool = false)
+}
+
+public struct AnchorMarkStyle: Sendable, Equatable {
+    public var color: UInt32
+    public var afterMinimumSize: Int
+    public var badge: Badge
+
+    public struct Badge: Sendable, Equatable {
+        public var size: Int
+        public var fill: UInt32
+        public var ink: UInt32
+
+        public init(size: Int = 20, fill: UInt32 = 0xFFD600, ink: UInt32 = 0x212121) {
+            self.size = size
+            self.fill = fill
+            self.ink = ink
+        }
+    }
+
+    public init(color: UInt32 = 0xC62828, afterMinimumSize: Int = 15, badge: Badge = Badge()) {
+        self.color = color
+        self.afterMinimumSize = afterMinimumSize
+        self.badge = badge
+    }
+}
+
+extension Klartext {
+    package static let markToken: String = {
+        let hex = UUID().uuidString.lowercased().filter { $0 != "-" }
+        return String(hex.prefix(16))
+    }()
+
+    package static var markAttribute: String { "data-klartext-" + markToken }
+
+    package static var originalTextAttribute: String { markAttribute + "-text" }
+}
