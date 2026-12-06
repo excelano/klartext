@@ -307,10 +307,11 @@ and returns the page unchanged for any other, and when no image matches. Its lin
 one, so a caller that judges links inserts first and rewrites after, and the rewrite is what
 makes the page safe to show.
 
-Both functions throw `RewriteError.unreadableHTML` when SwiftSoup fails on the page, so a caller
-never shows a page that was not rewritten; Zirbe then shows the message as text. SwiftSoup
-parses and walks the page recursively, so a page nested thousands of elements deep can exhaust
-the thread's stack and crash rather than throw; `plainText(fromHTML:)` shares that limit.
+Both functions throw `RewriteError.unreadableHTML` when SwiftSoup fails on the page, or when an
+element in it is nested deeper than the 512 levels WebKit's parser builds, so a caller never shows
+a page that was not rewritten; Zirbe then shows the message as text. SwiftSoup parses and walks the
+page recursively, so a page nested thousands of elements deep can exhaust the thread's stack and
+crash rather than throw; `plainText(fromHTML:)` shares that limit.
 
 ---
 
@@ -586,17 +587,18 @@ page and its Open Link goes to Safari without the app seeing it. Nothing can be 
 page: on iPad a dragged link or image would reach Safari or another app the same way, so the web
 view's drag interaction is switched off whenever it joins a window, when a navigation commits,
 after each load, and when the page's process is relaunched. A page whose process dies is loaded
-again once; if it dies again the message is shown as text, and after that nothing is loaded. A long
-press or a pointer's secondary click on a link selects its text and shows the system's text menu
-(Copy, Look Up, Translate and Search Web, which sends the selected text to Safari's search engine),
-never Open or Copy Link. Share is removed from that menu, because it hands a selected address to
-another app as a link. When the selected text is a web address, the system's menu is Copy, Open
-Link and Add to Reading List, which open the address in Safari or save it there without `onLink`,
-and so without the app's check of it; the view has no public way to remove them. What opens is the
-selected text, never a link's hidden destination, but that text can include characters the sender
-styled out of sight. An app that wants no such route passes `allowsTextSelection: false`, which
-turns off WebKit's text interaction: nothing in the page can be selected, so there is no text menu,
-no Copy and no Open Link, and a tap on a link still reaches `onLink`.
+again once; if it dies again the message is shown as text, and after that nothing is loaded. With
+text selection on, a long press or a pointer's secondary click on a link selects its text and shows
+the system's text menu (Copy, Look Up, Translate and Search Web, which sends the selected text to
+Safari's search engine), never Open or Copy Link. Share is removed from that menu, because it hands
+a selected address to another app as a link. When the selected text is a web address, the system's
+menu is Copy, Open Link and Add to Reading List, which open the address in Safari or save it there
+without `onLink`, and so without the app's check of it; the view has no public way to remove them.
+What opens is the selected text, never a link's hidden destination, but that text can include
+characters the sender styled out of sight. An app that wants no such route passes
+`allowsTextSelection: false`, which turns off WebKit's text interaction: nothing in the page can be
+selected, so there is no text menu, no Copy and no Open Link, and a tap on a link still reaches
+`onLink`.
 
 Nothing in the page can be edited, so there is no Cut, Paste or keyboard, and nothing can be
 dropped into it. A stylesheet sets `-webkit-user-modify: read-only !important` on every element
@@ -607,7 +609,9 @@ document's real head through SwiftSoup, and its layer name also marks the page a
 view puts its own copy, with the viewport and `color-scheme`, first in the head of every page
 through SwiftSoup as well: the page is parsed, the view's elements are prepended to the head the
 parser built, and the document is serialized again, so WebKit parses SwiftSoup's output and never a
-string the view spliced into the sender's markup. A page SwiftSoup cannot parse is shown as text.
+string the view spliced into the sender's markup. A page SwiftSoup cannot parse is shown as text,
+and so is a page with an element nested deeper than 512 levels, counting `<html>`: WebKit's parser
+puts anything deeper beside its parent, so the tree it builds is not the one SwiftSoup judged.
 Before a page is written out, by `rewriteAnchors`, `insertLink` or the view, every `noscript` is
 removed with its content, which is markup to a parser with scripting off and text to one with it
 on, and which WebKit does not display, as is a raw text element inside SVG or MathML that holds a

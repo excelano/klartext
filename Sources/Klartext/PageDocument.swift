@@ -18,6 +18,7 @@ extension Klartext {
     ) throws -> String {
         do {
             let document = try parse(html)
+            try PageTree.checkDepth(document)
             guard let documentHead = document.head() else { throw RewriteError.unreadableHTML }
             try PageTree.align(document)
             if showingImages {
@@ -42,6 +43,24 @@ enum PageTree {
     private static let integrationPoints: Set<String> = [
         "foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml",
     ]
+
+    /// WebKit's HTML parser puts an element that would be deeper than this, counting
+    /// `<html>` as 1, beside its parent instead (`maximumHTMLParserDOMTreeDepth`).
+    static let maximumDepth = 512
+
+    /// Refuses a page with an element deeper than WebKit builds, where its tree and
+    /// SwiftSoup's differ, in one pass that stops at the first such element.
+    static func checkDepth(_ document: Document) throws {
+        try NodeTraversor(DepthLimit()).traverse(document)
+    }
+
+    private struct DepthLimit: NodeVisitor {
+        func head(_ node: Node, _ depth: Int) throws {
+            if depth > PageTree.maximumDepth, node is Element { throw RewriteError.unreadableHTML }
+        }
+
+        func tail(_ node: Node, _ depth: Int) throws {}
+    }
 
     /// Removes every `noscript`, whose content is markup to a parser with scripting
     /// off and text to one with it on, and which WebKit does not display. Removes a

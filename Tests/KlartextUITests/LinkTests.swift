@@ -339,6 +339,17 @@ struct LinkTests {
         }
     }
 
+    @Test("A page as deep as WebKit builds renders, and a deeper one is shown as text")
+    func depthLimit() async throws {
+        for (levels, rendered) in [(500, true), (600, false)] {
+            let html = String(repeating: "<div>", count: levels) + #"<p id="deep">Deep text</p>"#
+            let (webView, _, _, window) = try await windowed(html)
+            defer { window.isHidden = true }
+            #expect(try await flag(webView, "(document.getElementById('deep') !== null) === \(rendered)"), "\(levels)")
+            #expect(try await flag(webView, "document.body.innerText.indexOf('Deep text') >= 0"), "\(levels)")
+        }
+    }
+
     @Test("A right-to-left page still renders right to left, rewritten or not")
     func rightToLeft() async throws {
         let page = #"<html dir="rtl" lang="ar"><head></head><body><p id="p">مرحبا <a href="https://example.com/">example.com</a></p></body></html>"#

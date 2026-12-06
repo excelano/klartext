@@ -84,14 +84,39 @@ struct PageDocumentTests {
         #expect(try rewritten.getElementById("a")?.tagName() == "img")
     }
 
-    @Test("A deeply nested page with many image tags is prepared quickly")
-    func deepPage() throws {
-        let page = "<svg>" + String(repeating: "<g>", count: 2000) + String(repeating: "<image href=data:x />", count: 400)
+    private func timed(_ work: () throws -> Void) -> Duration {
         let start = ContinuousClock.now
-        _ = try Klartext.pageDocument(page, head: head, viewport: viewport, showingImages: true)
-        let elapsed = ContinuousClock.now - start
-        print("deep page prepared in \(elapsed)")
-        #expect(elapsed < .seconds(30))
+        try? work()
+        return ContinuousClock.now - start
+    }
+
+    @Test("A page nested deeper than WebKit builds is refused at once, on every path", arguments: [
+        "<svg>" + String(repeating: "<g>", count: 32000),
+        "<svg>" + String(repeating: "<g>", count: 2000) + String(repeating: "<image href=data:x />", count: 400),
+        String(repeating: "<div>", count: 509) + #"<p><a href="https://e.example/">e</a></p>"#,
+    ])
+    func tooDeep(html: String) {
+        let paths: [(String, () throws -> String)] = [
+            ("pageDocument", { try Klartext.pageDocument(html, head: head, viewport: viewport, showingImages: true) }),
+            ("rewriteAnchors", { try Klartext.rewriteAnchors(in: html) { _ in .leave } }),
+            ("insertLink", { try Klartext.insertLink(in: html, afterImageWithSource: "data:x", href: "https://e.example/", text: "e") }),
+        ]
+        for (name, path) in paths {
+            var thrown: Error?
+            let elapsed = timed { do { _ = try path() } catch { thrown = error; throw error } }
+            print("\(name) refused a page \(html.count) bytes long in \(elapsed)")
+            #expect(thrown as? RewriteError == .unreadableHTML, "\(name)")
+            #expect(elapsed < .seconds(5), "\(name)")
+        }
+    }
+
+    @Test("A page as deep as WebKit builds is prepared", arguments: [500, 508])
+    func deepEnough(levels: Int) throws {
+        let html = String(repeating: "<div>", count: levels) + #"<p id="deep"><a href="https://e.example/">e</a></p>"#
+        let document = try SwiftSoup.parse(Klartext.pageDocument(html, head: head, viewport: viewport, showingImages: true))
+        #expect(try document.getElementById("deep") != nil)
+        let rewritten = try SwiftSoup.parse(Klartext.rewriteAnchors(in: html) { _ in .leave })
+        #expect(try rewritten.getElementById("deep") != nil)
     }
 
     @Test("A page that sets its own viewport keeps it and gets no other", arguments: [
