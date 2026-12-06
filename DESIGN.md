@@ -532,6 +532,7 @@ public struct EmailHTMLView: UIViewRepresentable {
     public init(
         content: EmailContent,
         allowRemoteContent: Bool = false,
+        identity: AnyHashable? = nil,     // the message the HTML shows; see below
         onLink: (@MainActor (EmailLink) -> Void)? = nil,
         onLoad: (@MainActor (EmailPage) -> Void)? = nil
     )
@@ -584,6 +585,12 @@ embedded logos and signature graphics paint instead of showing a broken box. The
 on a fresh configuration per `makeUIView`, registered before the web view exists, and retained on
 the coordinator; the call site keys the view identity on the message so SwiftUI rebuilds it on
 message change.
+
+A new `html` or a flip of `allowRemoteContent` reloads the page; nothing else does. When the
+caller passes the same non-nil `identity` as for the page before, as when an app marks a page
+again after the reader approves a site, the reload keeps the reader's place: the scroll position,
+taken in the page's CSS pixels, is restored once the new page has been fitted to width, and stops
+at the new page's end if it is shorter. A different `identity`, or none, starts at the top.
 
 Nothing in a message reaches the network unless the consumer opts in. A `WKContentRuleList` blocks
 every load of any scheme and exempts only what never leaves the device: the locally loaded document

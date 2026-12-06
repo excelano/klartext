@@ -16,6 +16,8 @@
 // at creation, which cannot be re-registered. Callers showing a different message
 // in the same place must give this view a stable `.id(messageIdentifier)` so
 // SwiftUI rebuilds it (a fresh configuration + handler) when the message changes.
+// `identity` names the message too, so a new page for the same message keeps the
+// reader's scroll position.
 
 #if canImport(UIKit)
 
@@ -27,17 +29,20 @@ import Klartext
 public struct EmailHTMLView: UIViewRepresentable {
     private let content: EmailContent
     private let allowRemoteContent: Bool
+    private let identity: AnyHashable?
     private let onLink: (@MainActor (EmailLink) -> Void)?
     private let onLoad: (@MainActor (EmailPage) -> Void)?
 
     public init(
         content: EmailContent,
         allowRemoteContent: Bool = false,
+        identity: AnyHashable? = nil,
         onLink: (@MainActor (EmailLink) -> Void)? = nil,
         onLoad: (@MainActor (EmailPage) -> Void)? = nil
     ) {
         self.content = content
         self.allowRemoteContent = allowRemoteContent
+        self.identity = identity
         self.onLink = onLink
         self.onLoad = onLoad
     }
@@ -86,6 +91,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         context.coordinator.render(
             html: documentHTML,
             allowRemoteContent: allowRemoteContent,
+            identity: identity,
             in: webView
         )
     }
@@ -107,8 +113,9 @@ public struct EmailHTMLView: UIViewRepresentable {
     }
 
     /// Tracks the last render so an unrelated SwiftUI update doesn't reload the
-    /// page (and lose the reader's scroll position) when nothing it cares about
-    /// changed. Only a new body or a flip of the remote-content gate reloads.
+    /// page when nothing it cares about changed. Only a new body or a flip of the
+    /// remote-content gate reloads, and a reload for the same `identity` puts the
+    /// reader back where they were.
     /// Also the navigation delegate, routing tapped links out to the browser.
     public final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         /// Retains the cid handler for the web view's lifetime. The configuration
@@ -120,6 +127,8 @@ public struct EmailHTMLView: UIViewRepresentable {
 
         private var lastHTML: String?
         private var lastAllowRemote: Bool?
+        private var lastIdentity: AnyHashable?
+        private var keptOffset: CGPoint?
         private var tappedLink: EmailLink?
         private(set) var load = 0
 
@@ -165,10 +174,12 @@ public struct EmailHTMLView: UIViewRepresentable {
         {"trigger":{"url-filter":"^https?://","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}
         """
 
-        func render(html: String, allowRemoteContent: Bool, in webView: WKWebView) {
+        func render(html: String, allowRemoteContent: Bool, identity: AnyHashable? = nil, in webView: WKWebView) {
             guard lastHTML != html || lastAllowRemote != allowRemoteContent else { return }
+            keptOffset = identity != nil && identity == lastIdentity && load > 0 ? Self.pageOffset(of: webView.scrollView) : nil
             lastHTML = html
             lastAllowRemote = allowRemoteContent
+            lastIdentity = identity
 
             let document = Self.prepared(html, allowRemoteContent: allowRemoteContent)
             let controller = webView.configuration.userContentController
@@ -230,6 +241,8 @@ public struct EmailHTMLView: UIViewRepresentable {
         /// whole page to fit without reflowing or distorting its layout. The page
         /// goes to `onLoad` once it fits.
         public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            let kept = keptOffset
+            keptOffset = nil
             let js = """
             (function() {
               var d = document.documentElement, b = document.body;
@@ -245,8 +258,21 @@ public struct EmailHTMLView: UIViewRepresentable {
             let load = load
             webView.evaluateJavaScript(js) { [weak self, weak webView] _, _ in
                 guard let self, let webView, self.load == load else { return }
+                if let kept {
+                    webView.evaluateJavaScript("window.scrollTo(\(kept.x), \(kept.y))")
+                }
                 self.onLoad?(EmailPage(webView: webView, coordinator: self, load: load))
             }
+        }
+
+        /// Where the reader is, in the page's own CSS pixels, which survive a reload
+        /// at the same width; WebKit clamps it to the new page's end.
+        private static func pageOffset(of view: UIScrollView) -> CGPoint {
+            let inset = view.adjustedContentInset
+            return CGPoint(
+                x: max(0, (view.contentOffset.x + inset.left) / view.zoomScale),
+                y: max(0, (view.contentOffset.y + inset.top) / view.zoomScale)
+            )
         }
 
         public func userContentController(
