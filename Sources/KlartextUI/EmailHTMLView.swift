@@ -124,7 +124,11 @@ public struct EmailHTMLView: UIViewRepresentable {
           var anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
           if (anchor) {
             var original = anchor.getAttribute('\(Klartext.originalTextAttribute)');
-            window.webkit.messageHandlers.\(linkMessage).postMessage({ href: String(anchor.href), text: original !== null ? original : (anchor.innerText || '') });
+            var raw = typeof anchor.href === 'string' ? anchor.href : anchor.href.animVal;
+            var href;
+            try { href = new URL(raw, document.baseURI).href; } catch (error) { href = raw; }
+            var shown = anchor.innerText !== undefined ? anchor.innerText : anchor.textContent;
+            window.webkit.messageHandlers.\(linkMessage).postMessage({ href: href, text: original !== null ? original : (shown || '') });
           }
         }, true);
         """

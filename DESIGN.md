@@ -247,7 +247,9 @@ and without control characters or spaces at either end; turns an SVG link's `xli
 `href`; drops `href` from `<area>` and from MathML elements other than `<a>`; and removes
 elements that make a second document or replace this one: `iframe`, `frame`, `frameset`,
 `object`, `embed`, `applet`, `portal`, `fencedframe`, `meta` with `http-equiv`, and an SVG
-`<use>` that refers outside the page. It also removes what would let WebKit read the page
+`<use>` that refers outside the page. SVG animation elements (`set`, `animate`, `animateMotion`,
+`animateTransform`, `animateColor`, `discard`) are removed, since an animation can change a link's
+address, or a `<use>`'s reference, after the rewrite; the page's drawings show their first frame. It also removes what would let WebKit read the page
 differently from SwiftSoup: `usemap` on images, `shadowrootmode` on templates, and any raw text
 element (`style`, `script`, `xmp`, `noembed`, `noframes`, `plaintext`) inside SVG or MathML whose
 text holds a `<`, which WebKit would read as markup. A `plaintext` element becomes a `pre`, so it
@@ -261,9 +263,9 @@ add to its text (`-webkit-text-stroke`, `text-shadow`, `filter`, `mix-blend-mode
 `-webkit-text-security`, `font-size-adjust`, `list-style`, `content`); the link itself gets
 `overflow: visible` and `text-overflow: clip`. All are inline `!important` declarations appended
 to the element's own `style`. A sender's `style` left open (an unclosed string, comment or
-bracket, or a trailing backslash) would swallow what follows it, so such a `style` is dropped
-from a marked element. The text after a link is a `<span>` placed right after it, or after the
-outermost `<svg>` for a link inside a drawing, styled the same way and pinned to stay inline,
+bracket, or a trailing backslash) would swallow what follows it, so it is first closed the way
+the end of the attribute would close it, and the sender's declarations keep their effect. The text after a link is a `<span>` placed right after it, or after the
+outermost `<svg>` or `<math>` for a link inside a drawing or a formula, styled the same way and pinned to stay inline,
 visible, unmoved, left to right, unbroken and at least `afterMinimumSize` pixels, with no
 background of its own. Inline declarations cannot reach pseudo-elements, so a marked page also
 gets a stylesheet, first in `<head>`, whose rules sit in a cascade layer named with the process's
@@ -289,7 +291,8 @@ the page.
 Every mark is named by an attribute whose name holds the process's random token. Before marking,
 `rewriteAnchors` removes every `data-klartext-*` attribute a sender wrote, so a message can
 neither forge a mark nor reach one with a selector. `replaceText` keeps the link's former text in
-a token-named attribute, and `EmailHTMLView` reports that text on a tap.
+a token-named attribute, and `EmailHTMLView` reports that text on a tap. For an SVG link the tap
+reports the address its `href` holds and its text content.
 
 `insertLink` adds `⧉ ` and a link after every image whose `src`, trimmed, matches `source`,
 inside a block `<span>`. An image inside a link gets the chip after its outermost link, and
@@ -299,7 +302,9 @@ one, so a caller that judges links inserts first and rewrites after, and the rew
 makes the page safe to show.
 
 Both functions throw `RewriteError.unreadableHTML` when SwiftSoup fails on the page, so a caller
-never shows a page that was not rewritten; Zirbe then shows the message as text.
+never shows a page that was not rewritten; Zirbe then shows the message as text. SwiftSoup
+parses and walks the page recursively, so a page nested thousands of elements deep can exhaust
+the thread's stack and crash rather than throw; `plainText(fromHTML:)` shares that limit.
 
 ---
 

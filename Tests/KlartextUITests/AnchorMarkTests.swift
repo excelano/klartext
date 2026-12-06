@@ -105,8 +105,10 @@ struct AnchorMarkTests {
 
     @Test("A sender style left open cannot swallow the mark")
     func unbalancedSenderStyle() async throws {
-        let page = try await marked(#"<a id="link" href="https://evil.example/" style='color:#00f;content:"'>Go</a>"#) { _ in .mark(after: nil) }
-        #expect(try await string(page, "return getComputedStyle(document.getElementById('link')).color") == red)
+        for open in [#"color:#00f;content:""#, "color:#00f;background:url(x", "color:#00f/*", #"color:#00f\"#, "color:#00f;{", #"color:#00f;b:f("a"#] {
+            let page = try await marked("<a id=\"link\" href=\"https://evil.example/\" style='\(open)'>Go</a>") { _ in .mark(after: nil) }
+            #expect(try await string(page, "return getComputedStyle(document.getElementById('link')).color") == red, "\(open)")
+        }
     }
 
     @Test("Generated text and first-letter colours a sender writes, however specific or layered, are not drawn")
@@ -275,6 +277,47 @@ struct AnchorMarkTests {
         #expect(tag == "link")
     }
 
+    @Test("A tap on an SVG link reports its address and text, and its replaced text")
+    func svgTap() async throws {
+        let page = try await marked(#"<svg width="200" height="40"><a id="a" href="https://evil.example/x"><text y="20">PayPal</text></a><a id="b" href="https://evil.example/y"><text x="100" y="20">Sign in</text></a></svg>"#) { facts in
+            facts.index == 0 ? .mark(after: nil) : .replaceText("evil.example/y", marked: true)
+        }
+        for (id, text) in [("a", "PayPal"), ("b", "Sign in")] {
+            page.links = []
+            _ = try await value(page, "document.getElementById('\(id)').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))")
+            try await waitUntil { !page.links.isEmpty }
+            #expect(page.links.first?.text == text, "\(id)")
+            #expect(page.links.first?.url.absoluteString.hasPrefix("https://evil.example/") == true, "\(id)")
+        }
+    }
+
+    @Test("A link an SVG animation would send elsewhere is followed to the address the rewrite decided")
+    func animatedHref() async throws {
+        var decided: [String] = []
+        let page = try await shown(try Klartext.rewriteAnchors(in: #"<svg width="200" height="40"><a id="a" href="https://good.example/"><set attributeName="href" to="https://evil.example/"/><text y="20">Good</text></a></svg><p id="end"></p>"#) {
+            decided.append($0.href); return .leave
+        })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await string(page, "return document.getElementById('a').href.animVal") == "https://good.example/")
+        _ = try await value(page, "document.getElementById('a').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))")
+        try await waitUntil { !page.links.isEmpty }
+        #expect(decided == ["https://good.example/"])
+        #expect(page.links.first?.url.absoluteString == "https://good.example/")
+    }
+
+    @Test("A marked MathML link leaves its formula whole, with the host after it")
+    func mathLink() async throws {
+        let page = try await marked(#"<p><math><mi>x</mi><a href="https://evil.example/"><mi>y</mi></a><mn>2</mn></math> after</p>"#) { _ in .mark(after: " (evil.example)") }
+        #expect(try await number(page, "return document.querySelectorAll('math mn').length") == 1)
+        #expect(try await string(page, "return document.querySelector('[\(mark)=host]').previousElementSibling.localName") == "math")
+    }
+
+    @Test("A locked image's table cell keeps the width its open sender style gives it")
+    func ancestorLayoutKept() async throws {
+        let page = try await marked(#"<table><tr><td id="cell" style="width:300px;font-family:'Arial"><a href="https://e.example/"><img src="\#(image)" width="40" height="40"></a></td></tr></table>"#) { _ in .lock }
+        #expect(try await number(page, "return document.getElementById('cell').getBoundingClientRect().width") >= 300)
+    }
+
     @Test("A tap on a link shown as its address reports the text it held")
     func replacedTextTap() async throws {
         let page = try await marked(#"<a id="link" href="https://evil.example/account">Ver<b>ify</b></a>"#) { _ in
@@ -322,6 +365,9 @@ struct AnchorMarkTests {
             "<img src=\"data:image/png;base64,iVBORw0KGgo=\" width=40 height=40 usemap=\"#m\"><map name=m><area href=\"https://evil.example/\" shape=rect coords=\"0,0,40,40\"></map>",
             "<math href=\"https://evil.example/\"><mtext>www.paypal.com</mtext></math>",
             "<meta http-equiv=refresh content=\"0;url=data:text/html,<a href='https://evil.example/'>x</a>\">",
+            "<svg><a href=\"https://good.example/\"><set attributeName=\"href\" to=\"https://evil.example/\"/><text y=20>x</text></a></svg>",
+            "<svg><a id=\"l\" href=\"https://good.example/\"><text y=20>x</text></a><animate href=\"#l\" attributeName=\"href\" values=\"https://evil.example/\" dur=\"10s\" fill=\"freeze\"/></svg>",
+            "<svg><g id=\"s\"/><use href=\"#s\"><set attributeName=\"href\" to=\"data:image/svg+xml,x#a\"/></use></svg>",
             "<svg><use href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><a id='a' href='https://evil.example/'><text>x</text></a></svg>#a\"/></svg>",
         ] {
             var decided: [String] = []
@@ -331,7 +377,9 @@ struct AnchorMarkTests {
             var links = [], unmarked = 0, unparsed = 0;
             document.querySelectorAll('*').forEach(function (e) {
               var html = e.namespaceURI === 'http://www.w3.org/1999/xhtml';
-              var href = e.getAttribute('href') !== null ? e.getAttribute('href') : e.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+              var animated = e.href !== undefined && typeof e.href === 'object' && 'animVal' in e.href;
+              var href = animated ? (e.hasAttribute('href') || e.hasAttributeNS('http://www.w3.org/1999/xlink', 'href') ? e.href.animVal : null)
+                : (e.getAttribute('href') !== null ? e.getAttribute('href') : e.getAttributeNS('http://www.w3.org/1999/xlink', 'href'));
               var link = href !== null && ((html && (e.localName === 'a' || e.localName === 'area')) ||
                 (e.namespaceURI === 'http://www.w3.org/2000/svg' && e.localName === 'a') ||
                 e.namespaceURI === 'http://www.w3.org/1998/Math/MathML');
@@ -341,11 +389,13 @@ struct AnchorMarkTests {
                 if (href.replace(/[\\t\\n\\r]/g, '').replace(/^[\\x00-\\x20]+|[\\x00-\\x20]+$/g, '') !== href) unparsed++;
               }
             });
+            var external = 0;
+            document.querySelectorAll('use').forEach(function (u) { var h = u.href.animVal; if (h && h.charAt(0) !== '#') external++; });
             var scripted = document.querySelectorAll('script').length;
             document.querySelectorAll('*').forEach(function (e) { for (var a of e.attributes) if (/^on/i.test(a.name)) scripted++; });
             return { links: links, decided: decided, unmarked: unmarked, unparsed: unparsed, base: document.baseURI, frames: window.frames.length,
                      framed: document.querySelectorAll('iframe, frame, object, embed, applet').length, scripted: scripted,
-                     url: location.href };
+                     url: location.href, external: external, refreshing: document.querySelectorAll('meta[http-equiv]').length };
             """, arguments: ["decided": decided, "mark": mark], in: nil, contentWorld: .defaultClient) as? [String: Any]
             #expect(found?["links"] as? [String] == found?["decided"] as? [String], "\(body): \(String(describing: found))")
             #expect((found?["unmarked"] as? NSNumber)?.intValue == 0, "\(body)")
@@ -355,6 +405,8 @@ struct AnchorMarkTests {
             #expect((found?["framed"] as? NSNumber)?.intValue == 0, "\(body)")
             #expect((found?["scripted"] as? NSNumber)?.intValue == 0, "\(body)")
             #expect(found?["url"] as? String == "about:blank", "\(body)")
+            #expect((found?["external"] as? NSNumber)?.intValue == 0, "\(body)")
+            #expect((found?["refreshing"] as? NSNumber)?.intValue == 0, "\(body)")
         }
     }
 }

@@ -252,12 +252,16 @@ struct AnchorRewriterTests {
         #expect(try document.select("#own").first()?.attr("style") == "color:#0000ee")
     }
 
-    @Test("A sender style left open cannot swallow the mark")
+    @Test("A sender style left open is closed as the end of the attribute would close it, then the mark follows")
     func unbalancedSenderStyle() throws {
-        for open in [#"color:#00f;content:""#, "color:#00f;background:url(x", "color:#00f/*", #"color:#00f\"#, "color:#00f;{"] {
+        for (open, closed) in [
+            (#"color:#00f;content:""#, #"color:#00f;content:"""#), ("color:#00f;background:url(x", "color:#00f;background:url(x)"),
+            ("color:#00f/*", "color:#00f/**/"), (#"color:#00f\"#, "color:#00f\\\n"), ("color:#00f;{", "color:#00f;{}"),
+            (#"width:9px;b:f("a"#, #"width:9px;b:f("a")"#),
+        ] {
             let document = try rewritten("<a href=\"https://e.example/\" style='\(open)'>Go</a>") { _ in .mark(after: nil) }
             let style = try #require(try document.select("a").first()).attr("style")
-            #expect(style.hasPrefix("color: #C62828 !important"), "\(open)")
+            #expect(style.hasPrefix(closed + "; color: #C62828 !important"), "\(open): \(style)")
         }
         let document = try rewritten(#"<a href="https://e.example/" style="color:#00f;content:'a;b'">Go</a>"#) { _ in .mark(after: nil) }
         #expect(try document.select("a").first()?.attr("style").hasPrefix("color:#00f;content:'a;b';") == true)
@@ -387,6 +391,34 @@ struct AnchorRewriterTests {
         #expect(css.contains("[\(mark)=link] *::marker"))
         #expect(css.contains("[\(mark)=link] *::placeholder"))
         #expect(try declarations(try #require(try document.select("span").first())).contains("list-style:none!important"))
+    }
+
+    @Test("SVG animations, which could change an address after it was decided, are removed")
+    func animationsRemoved() throws {
+        var seen: [String] = []
+        let output = try Klartext.rewriteAnchors(in: #"""
+        <svg><a id="l" href="https://good.example/"><set attributeName="href" to="https://evil.example/"/><text y="20">x</text></a>
+        <animate xlink:href="#l" attributeName="xlink:href" values="https://evil.example/" dur="1s"/>
+        <animateTransform attributeName="transform" type="rotate" to="90"/><animateMotion path="M0,0"/><discard/></svg>
+        """#) { seen.append($0.href); return .leave }
+        #expect(seen == ["https://good.example/"])
+        #expect(try SwiftSoup.parse(output).select("set, animate, animatetransform, animatemotion, discard").isEmpty())
+    }
+
+    @Test("A marked MathML link's host is written after the formula")
+    func mathLink() throws {
+        let document = try rewritten(#"<p><math><mi>x</mi><a href="https://evil.example/"><mi>y</mi></a><mn>2</mn></math> after</p>"#) { _ in
+            .mark(after: " (evil.example)")
+        }
+        let host = try #require(try role(document, "host").first)
+        #expect(try host.previousElementSibling()?.tagName() == "math")
+        #expect(try document.select("math mn").count == 1)
+    }
+
+    @Test("A locked image's ancestors keep an open sender style, closed, before the anchor scope")
+    func ancestorStyleKept() throws {
+        let document = try rewritten(#"<table><tr><td style="width:300px;font-family:'Arial"><a href="https://e.example/"><img src="cid:a"></a></td></tr></table>"#) { _ in .lock }
+        #expect(try document.select("td").first()?.attr("style") == "width:300px;font-family:'Arial'; anchor-scope: none !important")
     }
 }
 

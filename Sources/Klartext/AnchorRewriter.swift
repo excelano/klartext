@@ -7,6 +7,7 @@ import SwiftSoup
 
 enum AnchorRewriter {
     private static let secondDocuments = "iframe, frame, frameset, object, embed, applet, portal, fencedframe, meta[http-equiv]"
+    private static let animations: Set<String> = ["set", "animate", "animatemotion", "animatetransform", "animatecolor", "discard"]
     private static let rawText: Set<String> = ["script", "style", "noembed", "noframes", "plaintext", "xmp"]
     private static let chipStyle = "display: block; margin: 4px 0; font: 15px sans-serif"
 
@@ -103,6 +104,9 @@ enum AnchorRewriter {
             }
         }
         try document.select(secondDocuments).remove()
+        for element in try document.getAllElements().array() where animations.contains(element.tagName().lowercased()) {
+            try element.remove()
+        }
         try document.select("base").remove()
         for use in try document.select("use").array()
         where try ![use.attr("href"), use.attr("xlink:href")].allSatisfy({ $0.isEmpty || $0.hasPrefix("#") }) {
@@ -194,7 +198,7 @@ private final class MarkWriter {
     }
 
     private func place(_ host: Element, after anchor: Element) throws {
-        guard let drawing = anchor.parents().array().last(where: { $0.tagName() == "svg" }) else {
+        guard let drawing = anchor.parents().array().last(where: { ["svg", "math"].contains($0.tagName()) }) else {
             try anchor.after(host)
             return
         }
@@ -257,7 +261,7 @@ private final class MarkWriter {
 
     private func append(_ declarations: String, to element: Element) throws {
         let existing = try element.attr("style")
-        let kept = CSSDeclarations.isClosed(existing) ? existing : ""
+        let kept = existing + CSSDeclarations.closing(existing)
         try element.attr("style", kept.trimmingCharacters(in: .whitespaces).isEmpty ? declarations : kept + "; " + declarations)
     }
 
@@ -332,7 +336,7 @@ private final class MarkWriter {
 }
 
 private enum CSSDeclarations {
-    static func isClosed(_ css: String) -> Bool {
+    static func closing(_ css: String) -> String {
         var closers: [Character] = []
         var quote: Character?
         var inComment = false
@@ -346,7 +350,7 @@ private enum CSSDeclarations {
                 continue
             }
             if character == "\\" {
-                guard characters.popFirst() != nil else { return false }
+                if characters.popFirst() == nil { return "\n" + (quote.map(String.init) ?? "") + String(closers.reversed()) }
                 continue
             }
             if let open = quote {
@@ -362,10 +366,11 @@ private enum CSSDeclarations {
             case "[": closers.append("]")
             case "{": closers.append("}")
             case ")", "]", "}":
-                guard closers.popLast() == character else { return false }
+                if closers.last == character { closers.removeLast() }
             default: break
             }
         }
-        return closers.isEmpty && quote == nil && !inComment
+        if inComment { return "*/" }
+        return (quote.map(String.init) ?? "") + String(closers.reversed())
     }
 }
