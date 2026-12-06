@@ -262,33 +262,34 @@ of the page into text. The facts are then gathered for every `<a href>`, in HTML
 before anything changes, `decide` is asked once per link in document order, and the page is
 returned re-serialized by SwiftSoup.
 
-A marked link and every element inside it get the mark colour as `color`,
-`-webkit-text-fill-color` and `fill`, bold weight, and resets for what would repaint, hide or
-add to its text (`-webkit-text-stroke`, `text-shadow`, `filter`, `mix-blend-mode`,
-`-webkit-text-security`, `font-size-adjust`, `list-style`, `content`); the link itself gets
-`overflow: visible` and `text-overflow: clip`. All are inline `!important` declarations appended
-to the element's own `style`. Before anything is appended, the sender's `style` is read by a CSS
-Syntax Level 3 tokenizer, over Unicode scalars, with newlines only LF, CR and FF; if it ends
-inside a string, comment, url, function or block, or on an escape, it would swallow what
-follows, so it is dropped from that element, and a well-formed one is kept with the appended
-declarations after it. The same holds for the `anchor-name` on a locked image and the
-`anchor-scope` on its ancestors. The text after a link is a `<span>` placed right after it, or
-after the outermost `<svg>` or `<math>` for a link inside a drawing or a formula, styled the
-same way and pinned to stay inline, visible, unmoved, left to right, unbroken and at least
-`afterMinimumSize` pixels, with no background of its own. Inline declarations cannot reach
-pseudo-elements, so a marked page also gets a stylesheet, first in `<head>`, whose rules sit in
-a cascade layer named with the process's random token: a layer declared first wins over every
-other `!important` rule a sender writes, layered or not, whatever its specificity. It gives
-first letters, first lines and placeholders the mark colour, removes generated content and list
-markers from the marks, and sets `anchor-scope: none` everywhere.
+A marked link and every element inside it get the mark colour as `color`, `-webkit-text-fill-color`
+and `fill`, bold weight, and resets for what would repaint, hide or add to its text
+(`-webkit-text-stroke`, `text-shadow`, `filter`, `mix-blend-mode`, `-webkit-text-security`,
+`font-size-adjust`, `list-style`, `content`); the link itself gets `overflow: visible` and
+`text-overflow: clip`. All are inline `!important` declarations appended to the element's own
+`style`. Before anything is appended, the sender's `style` is read by a CSS Syntax Level 3
+tokenizer, over Unicode scalars, with newlines only LF, CR and FF; if it ends inside a string,
+comment, url, function or block, or on an escape, it would swallow what follows, so it is dropped
+from that element, and a well-formed one is kept with the appended declarations after it. The same
+holds for the `anchor-name` and `anchor-scope` on a locked image and the `anchor-scope` on its
+ancestors. The text after a link is a `<span>` placed right after it, or after the outermost
+`<svg>` or `<math>` for a link inside a drawing or a formula, styled the same way and pinned to
+stay inline, visible, unmoved, left to right, unbroken and at least `afterMinimumSize` pixels, with
+no background of its own. Inline declarations cannot reach pseudo-elements, so a marked page also
+gets a stylesheet, first in `<head>`, whose rules sit in a cascade layer named with the process's
+random token: a layer declared first wins over every other `!important` rule a sender writes,
+layered or not, whatever its specificity. It gives first letters, first lines and placeholders the
+mark colour, removes generated content and list markers from the marks, and sets `anchor-scope:
+none` everywhere.
 
 These declarations hold on the marks themselves. An element around a link can still filter,
 scale, transform, clip, cover or fade it, or give it a background of the mark colour, and no
 declaration inside can undo that; the app's check on a tapped link stays the guarantee.
 
-A lock badge is a `<span>` at the end of `<body>`, drawn as a padlock in the badge colours, tied
-to the image by CSS anchor positioning (the image gets an inline `anchor-name`, and each of its
-ancestors `anchor-scope: none`) so it sits on the image's top left corner at any width without
+A lock badge is a `<span>` at the end of `<body>`, drawn as a padlock in the badge colours, tied to
+the image by CSS anchor positioning (the image gets an inline `anchor-name`, and it and each of its
+ancestors `anchor-scope: none`, after any `anchor-scope` of the sender's, so no sender scope cuts
+the badge off from the image) so it sits on the image's top left corner at any width without
 changing the layout. Its inline declarations reset what would hide, shrink, clip, mask, cover or
 blend it. When the image has no box, as with `display: none`, the badge falls back to a place
 far above the page and is not seen. Taps pass through it to the link. Anchor positioning ignores

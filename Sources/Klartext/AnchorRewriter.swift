@@ -278,7 +278,7 @@ private final class MarkWriter {
 
     private func lock(_ image: Element, index: Int) throws {
         let name = "--klartext-\(Klartext.markToken)-\(index)"
-        try append("anchor-name: \(name) !important", to: image)
+        try append("anchor-name: \(name) !important; anchor-scope: none !important", to: image)
         for ancestor in image.parents().array() where scoped.insert(ObjectIdentifier(ancestor)).inserted {
             try deadline.check()
             try append("anchor-scope: none !important", to: ancestor)

@@ -235,9 +235,13 @@ struct AnchorMarkTests {
         }
     }
 
-    @Test("A sender's anchor scope cannot cut the badge off from its image")
-    func anchorScope() async throws {
-        let link = #"<div style="padding:20px; anchor-scope: all"><a href="https://evil.example/" style="anchor-scope: all"><img src="\#(image)" width="60" height="60" style="display:block"></a></div>"#
+    @Test("A sender's anchor scope cannot cut the badge off from its image", arguments: [
+        ("padding:20px; anchor-scope: all", "anchor-scope: all", "display:block"),
+        ("padding:20px", "anchor-scope: all !important", "display:block; anchor-scope: all !important"),
+        ("padding:20px", "", "display:block; anchor-scope: all !important; anchor-name: --x !important"),
+    ])
+    func anchorScope(div: String, link: String, image imageStyle: String) async throws {
+        let link = #"<div style="\#(div)"><a href="https://evil.example/" style="\#(link)"><img src="\#(image)" width="60" height="60" style="\#(imageStyle)"></a></div>"#
         let page = try await marked(link) { _ in .lock }
         let supported = try await value(page, "return CSS.supports('anchor-scope', 'all')") as? Bool ?? false
         print("anchor-scope supported: \(supported)")
