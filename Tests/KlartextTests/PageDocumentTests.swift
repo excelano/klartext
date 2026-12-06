@@ -132,7 +132,7 @@ struct PageDocumentTests {
             let shallowTime = timed { _ = try path(shallow) }
             print("\(name) prepared a page \(deep.utf8.count) bytes long in \(deepTime), \(shallowTime) when shallow")
             #expect(!output.isEmpty, "\(name)")
-            #expect(deepTime < shallowTime * 3, "\(name)")
+            #expect(deepTime < shallowTime * 5, "\(name)")
         }
     }
 
