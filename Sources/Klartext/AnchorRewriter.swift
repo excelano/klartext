@@ -13,17 +13,19 @@ enum AnchorRewriter {
     static func rewrite(
         _ html: String,
         style: AnchorMarkStyle,
+        deadline: Deadline,
         parse: (String) throws -> Document = { try SwiftSoup.parse($0) },
         _ decide: (AnchorFacts) -> AnchorRewrite
     ) throws -> String {
         do {
             let document = try parse(html)
-            try PageTree.checkLimits(document, rewriting: true)
-            try neutralize(document)
+            try PageTree.checkDepth(document, deadline: deadline)
+            try neutralize(document, deadline: deadline)
             let anchors = try document.select("a[href]").array()
-            let facts = try anchors.enumerated().map { index, anchor in try Self.facts(anchor, index: index) }
-            let writer = MarkWriter(style: style, body: try body(of: document))
+            let facts = try anchors.enumerated().map { index, anchor in try Self.facts(anchor, index: index, deadline: deadline) }
+            let writer = MarkWriter(style: style, body: try body(of: document), deadline: deadline)
             for (anchor, facts) in zip(anchors, facts) {
+                try deadline.check()
                 try anchor.attr(Klartext.judgedTextAttribute, facts.text)
                 try writer.apply(decide(facts), to: anchor, index: facts.index)
             }
@@ -47,20 +49,23 @@ enum AnchorRewriter {
         afterImageWithSource source: String,
         href: String,
         text: String,
+        deadline: Deadline,
         parse: (String) throws -> Document = { try SwiftSoup.parse($0) }
     ) throws -> String {
         guard isWebAddress(href) else { return html }
         do {
             let document = try parse(html)
-            try PageTree.checkLimits(document, rewriting: true)
-            try PageTree.align(document)
+            try PageTree.checkDepth(document, deadline: deadline)
+            try PageTree.align(document, deadline: deadline)
             let wanted = source.trimmingCharacters(in: .whitespacesAndNewlines)
             let images = try document.select("img[src]").array().filter {
-                try $0.attr("src").trimmingCharacters(in: .whitespacesAndNewlines) == wanted
+                try deadline.check()
+                return try $0.attr("src").trimmingCharacters(in: .whitespacesAndNewlines) == wanted
             }
             guard !images.isEmpty else { return html }
             var placed: [Element] = []
             for image in images {
+                try deadline.check()
                 let after = outermostLink(of: image) ?? image
                 guard !placed.contains(where: { $0 === after }) else { continue }
                 placed.append(after)
@@ -101,9 +106,11 @@ enum AnchorRewriter {
         return String(String.UnicodeScalarView(scalars))
     }
 
-    private static func neutralize(_ document: Document) throws {
+    private static func neutralize(_ document: Document, deadline: Deadline) throws {
         for element in try document.getAllElements().array() {
+            try deadline.check()
             for attribute in element.getAttributes()?.asList() ?? [] {
+                try deadline.check()
                 let key = attribute.getKey()
                 if key.lowercased().hasPrefix("data-klartext-") {
                     try element.removeAttr(key)
@@ -113,27 +120,36 @@ enum AnchorRewriter {
         for element in [document.children().first(), document.head()].compactMap({ $0 }) {
             for attribute in element.getAttributes()?.asList() ?? []
             where !(element.tagName() == "html" && ["lang", "dir"].contains(attribute.getKey().lowercased())) {
+                try deadline.check()
                 try element.removeAttr(attribute.getKey())
             }
         }
-        let math = try PageTree.align(document)
-        try document.select(secondDocuments).remove()
-        for element in try document.getAllElements().array() where animations.contains(element.tagName().lowercased()) {
+        let math = try PageTree.align(document, deadline: deadline)
+        try each(secondDocuments, in: document, deadline) { try $0.remove() }
+        for element in try document.getAllElements().array() {
+            try deadline.check()
+            guard animations.contains(element.tagName().lowercased()) else { continue }
             try element.remove()
         }
-        try document.select("base").remove()
+        try each("base", in: document, deadline) { try $0.remove() }
         for use in try document.select("use").array()
         where try ![use.attr("href"), use.attr("xlink:href")].allSatisfy({ $0.isEmpty || $0.hasPrefix("#") }) {
+            try deadline.check()
             try use.remove()
         }
-        try document.select("img[usemap]").removeAttr("usemap")
-        try document.select("img[ismap]").removeAttr("ismap")
-        try document.select("area[href]").removeAttr("href")
-        try document.select("template[shadowrootmode], template[shadowroot]").removeAttr("shadowrootmode").removeAttr("shadowroot")
-        for element in math where element.tagName() != "a" && element.hasAttr("href") {
+        try each("img[usemap]", in: document, deadline) { try $0.removeAttr("usemap") }
+        try each("img[ismap]", in: document, deadline) { try $0.removeAttr("ismap") }
+        try each("area[href]", in: document, deadline) { try $0.removeAttr("href") }
+        try each("template[shadowrootmode], template[shadowroot]", in: document, deadline) {
+            try $0.removeAttr("shadowrootmode").removeAttr("shadowroot")
+        }
+        for element in math {
+            try deadline.check()
+            guard element.tagName() != "a", element.hasAttr("href") else { continue }
             try element.removeAttr("href")
         }
         for anchor in try document.select("a").array() {
+            try deadline.check()
             if !anchor.hasAttr("href"), anchor.hasAttr("xlink:href") {
                 try anchor.attr("href", anchor.attr("xlink:href"))
             }
@@ -145,41 +161,52 @@ enum AnchorRewriter {
                 try anchor.attr("href", followed(href))
             }
         }
-        try document.select("plaintext").tagName("pre")
-        try document.select("[contenteditable]").removeAttr("contenteditable")
-        try document.select("textarea, input").attr("readonly", "")
+        try each("plaintext", in: document, deadline) { try $0.tagName("pre") }
+        try each("[contenteditable]", in: document, deadline) { try $0.removeAttr("contenteditable") }
+        try each("textarea, input", in: document, deadline) { try $0.attr("readonly", "") }
         for element in try document.select("[style]").array() {
+            try deadline.check()
             let style = try element.attr("style")
             if style.lowercased().contains("modify") || style.contains("\\") {
-                try append("-webkit-user-modify: read-only !important", to: element)
+                try append("-webkit-user-modify: read-only !important", to: element, deadline: deadline)
             }
+        }
+    }
+
+    /// Changes each element `query` selects, checking the deadline before each.
+    static func each(_ query: String, in document: Document, _ deadline: Deadline, _ change: (Element) throws -> Void) throws {
+        for element in try document.select(query).array() {
+            try deadline.check()
+            try change(element)
         }
     }
 
     /// Appends declarations to an element's own style, dropping a sender style the
     /// CSS tokenizer leaves open, which would swallow them.
-    static func append(_ declarations: String, to element: Element) throws {
+    static func append(_ declarations: String, to element: Element, deadline: Deadline) throws {
         let existing = try element.attr("style")
-        let kept = StyleAttribute.isClosed(existing) ? existing : ""
+        let kept = try StyleAttribute.isClosed(existing, deadline: deadline) ? existing : ""
         try element.attr("style", kept.trimmingCharacters(in: .whitespaces).isEmpty ? declarations : kept + "; " + declarations)
     }
 
-    private static func facts(_ anchor: Element, index: Int) throws -> AnchorFacts {
-        AnchorFacts(
+    private static func facts(_ anchor: Element, index: Int, deadline: Deadline) throws -> AnchorFacts {
+        try deadline.check()
+        return AnchorFacts(
             index: index,
             href: try anchor.attr("href"),
-            text: allText(anchor),
+            text: try allText(anchor, deadline: deadline),
             holdsElement: anchor.getChildNodes().contains { !($0 is TextNode) },
             holdsImage: try !anchor.select("img").isEmpty()
         )
     }
 
-    static func allText(_ node: Node) -> String {
-        node.getChildNodes().map { child in
-            switch child {
+    static func allText(_ node: Node, deadline: Deadline) throws -> String {
+        try node.getChildNodes().map { child in
+            try deadline.check()
+            return switch child {
             case let text as TextNode: text.getWholeText()
             case let data as DataNode: data.getWholeData()
-            default: allText(child)
+            default: try allText(child, deadline: deadline)
             }
         }.joined()
     }
@@ -196,10 +223,12 @@ private final class MarkWriter {
     private(set) var marked = false
     private var lastAfterDrawing: [ObjectIdentifier: Element] = [:]
     private var scoped: Set<ObjectIdentifier> = []
+    private let deadline: Deadline
 
-    init(style: AnchorMarkStyle, body: Element) {
+    init(style: AnchorMarkStyle, body: Element, deadline: Deadline) {
         self.style = style
         self.body = body
+        self.deadline = deadline
     }
 
     func apply(_ rewrite: AnchorRewrite, to anchor: Element, index: Int) throws {
@@ -241,6 +270,7 @@ private final class MarkWriter {
         marked = true
         try anchor.attr(Klartext.markAttribute, "link")
         for element in try anchor.getAllElements().array() {
+            try deadline.check()
             try append(textStyle, to: element)
         }
         try append("overflow: visible !important; text-overflow: clip !important", to: anchor)
@@ -250,6 +280,7 @@ private final class MarkWriter {
         let name = "--klartext-\(Klartext.markToken)-\(index)"
         try append("anchor-name: \(name) !important", to: image)
         for ancestor in image.parents().array() where scoped.insert(ObjectIdentifier(ancestor)).inserted {
+            try deadline.check()
             try append("anchor-scope: none !important", to: ancestor)
         }
         let size = max(1, style.badge.size)
@@ -290,7 +321,7 @@ private final class MarkWriter {
     }
 
     private func append(_ declarations: String, to element: Element) throws {
-        try AnchorRewriter.append(declarations, to: element)
+        try AnchorRewriter.append(declarations, to: element, deadline: deadline)
     }
 
     private var color: String { hex(style.color) }

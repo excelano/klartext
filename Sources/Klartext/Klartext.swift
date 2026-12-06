@@ -124,21 +124,27 @@ public enum Klartext {
         AttachmentClassifier.isImage(mimeType: mimeType, filename: filename)
     }
 
+    /// How long `rewriteAnchors`, `insertLink` and the view's page preparation each
+    /// work on a page before refusing it.
+    public static let defaultTimeLimit: Duration = .seconds(2)
+
     public static func rewriteAnchors(
         in html: String,
         style: AnchorMarkStyle = AnchorMarkStyle(),
+        timeLimit: Duration = defaultTimeLimit,
         _ decide: (AnchorFacts) -> AnchorRewrite
     ) throws -> String {
-        try AnchorRewriter.rewrite(html, style: style, decide)
+        try AnchorRewriter.rewrite(html, style: style, deadline: Deadline(timeLimit), decide)
     }
 
     public static func insertLink(
         in html: String,
         afterImageWithSource source: String,
         href: String,
-        text: String
+        text: String,
+        timeLimit: Duration = defaultTimeLimit
     ) throws -> String {
-        try AnchorRewriter.insertLink(html, afterImageWithSource: source, href: href, text: text)
+        try AnchorRewriter.insertLink(html, afterImageWithSource: source, href: href, text: text, deadline: Deadline(timeLimit))
     }
 }
 

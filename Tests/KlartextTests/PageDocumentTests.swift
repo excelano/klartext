@@ -140,47 +140,47 @@ struct PageDocumentTests {
         String(repeating: "<div>", count: 505) + String(repeating: item, count: count)
     }
 
-    private static let textLink = #"<a href="https://e.example/">e</a>"#
-    private static let imageLink = #"<a href="https://e.example/"><img src="data:x"></a>"#
+    private static let nestedLinks = (1...100).map { #"<a href="https://e\#($0).example/"><table><tr><td>"# }.joined()
+        + String(repeating: "<b>x</b>", count: 1000)
+    private static let attributeFlood = String(repeating: "<div>", count: 508)
+        + "<p " + (0..<100_000).map { "data-klartext-\($0)=x" }.joined(separator: " ") + ">x</p>"
+    private static let pixelFlood = deep(12000, #"<img width="1" height="1" src="https://t.example/p.gif" srcset="https://t.example/p.gif 1x" href="https://t.example/p.gif" xlink:href="https://t.example/p.gif">"#)
+    private static let chipFlood = deep(5000, #"<img src="data:x">"#)
 
-    @Test("A page that would take too long to rewrite is refused at once by every path that rewrites it", arguments: [
-        deep(1000, textLink), deep(600, imageLink),
-    ])
-    func tooMuchWork(html: String) {
-        let paths: [(String, () throws -> String)] = [
-            ("rewriteAnchors", { try Klartext.rewriteAnchors(in: html) { _ in .leave } }),
-            ("insertLink", { try Klartext.insertLink(in: html, afterImageWithSource: "data:x", href: "https://e.example/", text: "e") }),
-        ]
-        for (name, path) in paths {
-            var thrown: Error?
-            let elapsed = timed { do { _ = try path() } catch { thrown = error; throw error } }
-            #expect(thrown as? RewriteError == .unreadableHTML, "\(name)")
-            #expect(elapsed < .seconds(10), "\(name)")
+    private static func refusedInTime(_ name: String, _ limit: Duration, _ path: (Duration) throws -> String) {
+        var thrown: Error?
+        let start = ContinuousClock.now
+        do { _ = try path(limit) } catch { thrown = error }
+        let elapsed = ContinuousClock.now - start
+        print("\(name) refused in \(elapsed) with a limit of \(limit)")
+        #expect(thrown as? RewriteError == .unreadableHTML, "\(name)")
+        #expect(elapsed < limit + .seconds(3), "\(name)")
+    }
+
+    @Test("A page that takes longer than the time limit is refused soon after it, on every path")
+    func timeLimit() {
+        let limit = Duration.milliseconds(500)
+        let decide: (AnchorFacts) -> AnchorRewrite = { $0.holdsImage ? .lock : .mark(after: "e.example") }
+        Self.refusedInTime("nested links", limit) { try Klartext.rewriteAnchors(in: Self.nestedLinks, timeLimit: $0, decide) }
+        Self.refusedInTime("attribute flood", limit) { try Klartext.rewriteAnchors(in: Self.attributeFlood, timeLimit: $0, decide) }
+        Self.refusedInTime("pixels", limit) {
+            try Klartext.pageDocument(Self.pixelFlood, head: head, viewport: viewport, showingImages: true, timeLimit: $0)
+        }
+        Self.refusedInTime("chips", limit) {
+            try Klartext.insertLink(in: Self.chipFlood, afterImageWithSource: "data:x", href: "https://e.example/", text: "e", timeLimit: $0)
         }
     }
 
-    @Test("A page with too many elements, deep enough, is refused on every path")
-    func tooMuchToWrite() {
-        let html = Self.deep(13000, "<p>x</p>")
+    @Test("A time limit already spent refuses even a small page")
+    func spentLimit() {
+        let html = #"<p><a href="https://e.example/"><img src="data:x"></a></p>"#
+        #expect(throws: RewriteError.unreadableHTML) { try Klartext.rewriteAnchors(in: html, timeLimit: .zero) { _ in .leave } }
         #expect(throws: RewriteError.unreadableHTML) {
-            try Klartext.pageDocument(html, head: head, viewport: viewport, showingImages: true)
+            try Klartext.insertLink(in: html, afterImageWithSource: "data:x", href: "https://e.example/", text: "e", timeLimit: .zero)
         }
-        #expect(throws: RewriteError.unreadableHTML) { try Klartext.rewriteAnchors(in: html) { _ in .leave } }
         #expect(throws: RewriteError.unreadableHTML) {
-            try Klartext.insertLink(in: html, afterImageWithSource: "data:x", href: "https://e.example/", text: "e")
+            try Klartext.pageDocument(html, head: head, viewport: viewport, showingImages: true, timeLimit: .zero)
         }
-    }
-
-    @Test("A page just within the work allowed is rewritten and shown", arguments: [
-        deep(870, textLink), deep(550, imageLink), deep(12000, "<p>x</p>"),
-    ])
-    func withinWork(html: String) throws {
-        let links = html.components(separatedBy: "<a ").count - 1
-        let rewritten = try Klartext.rewriteAnchors(in: html) { $0.holdsImage ? .lock : .mark(after: "e.example") }
-        #expect(try SwiftSoup.parse(rewritten).select("a[href]").count == links)
-        let page = try SwiftSoup.parse(Klartext.pageDocument(rewritten, head: head, viewport: viewport, showingImages: true))
-        #expect(try page.select("a[href]").count == links)
-        _ = try Klartext.insertLink(in: html, afterImageWithSource: "data:x", href: "https://c.example/", text: "c")
     }
 
     @Test("A page as deep as WebKit builds is prepared", arguments: [500, 508])

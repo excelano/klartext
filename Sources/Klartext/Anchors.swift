@@ -31,6 +31,21 @@ public enum RewriteError: Error, Sendable, Equatable {
     case unreadableHTML
 }
 
+/// When work on a page must stop. Every loop over a page's elements, attributes,
+/// links, text or styles checks it, so a page that would take longer is refused
+/// within about one element's work of the limit.
+struct Deadline {
+    private let end: ContinuousClock.Instant
+
+    init(_ limit: Duration) {
+        end = .now + limit
+    }
+
+    func check() throws {
+        if ContinuousClock.now >= end { throw RewriteError.unreadableHTML }
+    }
+}
+
 public struct AnchorMarkStyle: Sendable, Equatable {
     public var color: UInt32
     public var afterMinimumSize: Int

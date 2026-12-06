@@ -2,9 +2,9 @@
 // Built with AI assistance (Claude, Anthropic)
 
 enum StyleAttribute {
-    static func isClosed(_ css: String) -> Bool {
+    static func isClosed(_ css: String, deadline: Deadline) throws -> Bool {
         var tokenizer = Tokenizer(css)
-        return tokenizer.run()
+        return try tokenizer.run(deadline)
     }
 
     private struct Tokenizer {
@@ -44,8 +44,9 @@ enum StyleAttribute {
             return peek()
         }
 
-        mutating func run() -> Bool {
+        mutating func run(_ deadline: Deadline) throws -> Bool {
             while position < input.count {
+                try deadline.check()
                 guard token() else { return false }
             }
             return closers.isEmpty

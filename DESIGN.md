@@ -229,13 +229,17 @@ public struct AnchorMarkStyle: Sendable, Equatable {
 public enum RewriteError: Error, Sendable, Equatable { case unreadableHTML }
 
 public extension Klartext {
+    static let defaultTimeLimit: Duration // two seconds
+
     static func rewriteAnchors(
         in html: String, style: AnchorMarkStyle = AnchorMarkStyle(),
+        timeLimit: Duration = defaultTimeLimit,
         _ decide: (AnchorFacts) -> AnchorRewrite
     ) throws -> String
 
     static func insertLink(
-        in html: String, afterImageWithSource source: String, href: String, text: String
+        in html: String, afterImageWithSource source: String, href: String, text: String,
+        timeLimit: Duration = defaultTimeLimit
     ) throws -> String
 }
 ```
@@ -310,13 +314,16 @@ makes the page safe to show.
 Both functions throw `RewriteError.unreadableHTML` when SwiftSoup fails on the page, or when an
 element or comment in it is nested deeper than the 512 levels WebKit's parser builds, so a caller
 never shows a page that was not rewritten; Zirbe then shows the message as text. They throw it too
-for a page that would take more than a few seconds to rewrite: SwiftSoup walks from a node to the
-root on each change, so the one pass that measures depth also adds up each element's depth plus 48,
-weighted by how many changes the rewrite makes to it (most for links and images), and refuses a
-page whose sum passes 7,000,000; the view counts each element once against the same limit. The 500
-links of a heavy newsletter, 30 levels deep, come to 546,000 of it. SwiftSoup parses and walks the
-page recursively, so a page nested thousands of elements deep can exhaust the thread's stack and
-crash rather than throw; `plainText(fromHTML:)` shares that limit.
+for a page they cannot finish within `timeLimit`, two seconds unless the caller passes another
+(`Klartext.defaultTimeLimit`): SwiftSoup walks from a node to the root on each change, so the work
+grows with the depth of what is changed and with links nested inside links, and every loop over the
+page's elements, attributes, links, text and style checks the clock and stops at the first check
+past it. With nesting capped at 512 levels no single step between checks is long, so a page is
+refused within milliseconds of the limit, and the text copied for links nested inside links stops
+growing when it is. Parsing the page and writing it out at the end are single steps the clock does
+not interrupt. SwiftSoup parses and walks the page recursively, so a page nested thousands of
+elements deep can exhaust the thread's stack and crash rather than throw; `plainText(fromHTML:)`
+shares that limit.
 
 ---
 
@@ -615,9 +622,9 @@ view puts its own copy, with the viewport and `color-scheme`, first in the head 
 through SwiftSoup as well: the page is parsed, the view's elements are prepended to the head the
 parser built, and the document is serialized again, so WebKit parses SwiftSoup's output and never a
 string the view spliced into the sender's markup. A page SwiftSoup cannot parse is shown as text,
-and so is one too large to write out in a few seconds, and one with an element or comment nested
-deeper than 512 levels, counting `<html>`: WebKit's parser puts one deeper beside its parent,
-closing the parent early, so the tree it builds is not the one SwiftSoup judged.
+and so is one the view cannot prepare within the same two-second limit, and one with an element or
+comment nested deeper than 512 levels, counting `<html>`: WebKit's parser puts one deeper beside
+its parent, closing the parent early, so the tree it builds is not the one SwiftSoup judged.
 Before a page is written out, by `rewriteAnchors`, `insertLink` or the view, every `noscript` is
 removed with its content, which is markup to a parser with scripting off and text to one with it
 on, and which WebKit does not display, as is a raw text element inside SVG or MathML that holds a

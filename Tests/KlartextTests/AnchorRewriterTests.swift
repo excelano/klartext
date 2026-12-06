@@ -225,7 +225,7 @@ struct AnchorRewriterTests {
         for id in ["c", "d"] {
             let style = try #require(try document.getElementById(id)).attr("style")
             #expect(style.hasSuffix(readOnly), "\(id)")
-            #expect(StyleAttribute.isClosed(String(style.dropLast(readOnly.count))), "\(id)")
+            #expect((try StyleAttribute.isClosed(String(style.dropLast(readOnly.count)), deadline: Deadline(.seconds(60)))), "\(id)")
         }
         #expect(try document.getElementById("e")?.attr("style") == "color:red")
         #expect(try document.getElementById("f")?.attr("style") == readOnly)
@@ -345,19 +345,19 @@ struct AnchorRewriterTests {
             let written = try #require(try document.select("a").first()).attr("style")
             let sender = try #require(written.components(separatedBy: "color: #C62828 !important").first)
             let scalars = style.unicodeScalars.map { String($0.value, radix: 16) }
-            #expect(StyleAttribute.isClosed(sender), "\(scalars): \(written)")
+            #expect((try StyleAttribute.isClosed(sender, deadline: Deadline(.seconds(60)))), "\(scalars): \(written)")
             #expect(written.contains("font-weight: bold !important"), "\(scalars)")
             #expect((sender == style + "; ") == kept, "\(scalars): \(written)")
         }
     }
 
     @Test("The tokenizer reads a style as CSS Syntax 3 does, scalar by scalar")
-    func tokenizer() {
+    func tokenizer() throws {
         for open in ["a:\"\u{301}", "a:/*\u{301}", "a:'\u{200D}", "a:\"x\u{2028}", "a:\"x\u{85}", "a:\"x\u{0B}", #"a:\75 rl(x"#, "a:5px;@media x {", "a:([)", "a:\\", #"a:"\"#, "a:url(x\\", "a:url( x y", "a:f(\"a\"\r\n"] {
-            #expect(!StyleAttribute.isClosed(open), "\(open)")
+            #expect(!(try StyleAttribute.isClosed(open, deadline: Deadline(.seconds(60)))), "\(open)")
         }
         for closed in ["", "a:b", "a:5url(x)", "a:\"x\ny", "a:'b'\u{0C}", "a:url(  x  )", "a:url( \"x\" )", "a:-->", "a:#url(x)", "a:\\\ny"] {
-            #expect(StyleAttribute.isClosed(closed), "\(closed)")
+            #expect((try StyleAttribute.isClosed(closed, deadline: Deadline(.seconds(60)))), "\(closed)")
         }
     }
 
@@ -471,10 +471,10 @@ struct AnchorRewriterTests {
     func failsClosed() {
         struct Unreadable: Error {}
         #expect(throws: RewriteError.unreadableHTML) {
-            try AnchorRewriter.rewrite("<a href=x>y</a>", style: AnchorMarkStyle(), parse: { _ in throw Unreadable() }) { _ in .leave }
+            try AnchorRewriter.rewrite("<a href=x>y</a>", style: AnchorMarkStyle(), deadline: Deadline(.seconds(60)), parse: { _ in throw Unreadable() }) { _ in .leave }
         }
         #expect(throws: RewriteError.unreadableHTML) {
-            try AnchorRewriter.insertLink("<img src=a>", afterImageWithSource: "a", href: "https://e.example/", text: "e", parse: { _ in throw Unreadable() })
+            try AnchorRewriter.insertLink("<img src=a>", afterImageWithSource: "a", href: "https://e.example/", text: "e", deadline: Deadline(.seconds(60)), parse: { _ in throw Unreadable() })
         }
     }
 

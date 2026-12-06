@@ -10,8 +10,9 @@ enum TrackingPixel {
 
     /// Removes the remote sources of every image that is a tracking pixel, an HTML
     /// `img` or an SVG `image`, leaving the element and its local sources.
-    static func neutralize(_ document: Document) throws {
+    static func neutralize(_ document: Document, deadline: Deadline) throws {
         for image in try document.select("img, image").array() {
+            try deadline.check()
             var attributes: [String: String] = [:]
             for attribute in image.getAttributes()?.asList() ?? [] where attributes[attribute.getKey().lowercased()] == nil {
                 attributes[attribute.getKey().lowercased()] = attribute.getValue()
