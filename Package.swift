@@ -31,7 +31,7 @@ let package = Package(
         // SwiftSoup is a private implementation detail: nothing outside the
         // Klartext target and its tests may import it, and no SwiftSoup type crosses the
         // public API. Swapping it later is a one package change.
-        .package(url: "https://github.com/excelano/SwiftSoup.git", exact: "2.14.6-excelano.1"),
+        .package(url: "https://github.com/scinfu/SwiftSoup.git", from: "2.14.7"),
     ],
     targets: [
         .target(
