@@ -551,7 +551,8 @@ public struct EmailHTMLView: UIViewRepresentable {
         identity: AnyHashable? = nil,     // the message the HTML shows; see below
         allowsTextSelection: Bool = true, // off: nothing in the page can be selected
         onLink: (@MainActor (EmailLink) -> Void)? = nil,
-        onLoad: (@MainActor (EmailPage) -> Void)? = nil
+        onLoad: (@MainActor (EmailPage) -> Void)? = nil,
+        onText: (@MainActor () -> Void)? = nil // the page could not be prepared and its text loaded instead
     )
 }
 

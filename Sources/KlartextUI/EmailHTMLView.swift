@@ -34,6 +34,7 @@ public struct EmailHTMLView: UIViewRepresentable {
     private let allowsTextSelection: Bool
     private let onLink: (@MainActor (EmailLink) -> Void)?
     private let onLoad: (@MainActor (EmailPage) -> Void)?
+    private let onText: (@MainActor () -> Void)?
 
     public init(
         content: EmailContent,
@@ -41,7 +42,8 @@ public struct EmailHTMLView: UIViewRepresentable {
         identity: AnyHashable? = nil,
         allowsTextSelection: Bool = true,
         onLink: (@MainActor (EmailLink) -> Void)? = nil,
-        onLoad: (@MainActor (EmailPage) -> Void)? = nil
+        onLoad: (@MainActor (EmailPage) -> Void)? = nil,
+        onText: (@MainActor () -> Void)? = nil
     ) {
         self.content = content
         self.allowRemoteContent = allowRemoteContent
@@ -49,6 +51,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         self.allowsTextSelection = allowsTextSelection
         self.onLink = onLink
         self.onLoad = onLoad
+        self.onText = onText
     }
 
     public func makeCoordinator() -> Coordinator { Coordinator() }
@@ -102,6 +105,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         }
         context.coordinator.onLink = onLink
         context.coordinator.onLoad = onLoad
+        context.coordinator.onText = onText
         context.coordinator.render(
             html: documentHTML,
             allowRemoteContent: allowRemoteContent,
@@ -138,6 +142,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         var cidHandler: CIDSchemeHandler?
         var onLink: (@MainActor (EmailLink) -> Void)?
         var onLoad: (@MainActor (EmailPage) -> Void)?
+        var onText: (@MainActor () -> Void)?
         var pasteboard = UIPasteboard.general
 
         private var lastHTML: String?
@@ -286,6 +291,7 @@ public struct EmailHTMLView: UIViewRepresentable {
                 guard let webView, ticket == self.preparing else { return }
                 self.load += 1
                 self.navigation = webView.loadHTMLString(text, baseURL: nil)
+                self.onText?()
             }
         }
 

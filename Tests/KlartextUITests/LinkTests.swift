@@ -382,6 +382,53 @@ struct LinkTests {
         #expect(try await flag(webView, "document.body.innerText.indexOf('Payhere') >= 0"))
     }
 
+    @Test("A page shown as text tells the app once, a page that renders never does, and a superseded one says nothing")
+    func textFallbackReported() async throws {
+        let deep = String(repeating: "<div>", count: 600) + #"<p id="deep">Deep text</p>"#
+        let normal = #"<p id="p">Normal text</p>"#
+        for (html, texts) in [(deep, 1), (normal, 0)] {
+            let coordinator = EmailHTMLView.Coordinator()
+            let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
+            var loaded = 0
+            var texted = 0
+            coordinator.onLoad = { _ in loaded += 1 }
+            coordinator.onText = { texted += 1 }
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+            window.isHidden = false
+            window.addSubview(webView)
+            webView.frame = window.bounds
+            defer { window.isHidden = true }
+            coordinator.render(html: html, allowRemoteContent: false, in: webView)
+            try await waitUntil {
+                _ = try? await webView.evaluateJavaScript("0")
+                return loaded == 1
+            }
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(texted == texts)
+        }
+
+        let coordinator = EmailHTMLView.Coordinator()
+        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
+        var loaded = 0
+        var texted = 0
+        coordinator.onLoad = { _ in loaded += 1 }
+        coordinator.onText = { texted += 1 }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        window.isHidden = false
+        window.addSubview(webView)
+        webView.frame = window.bounds
+        defer { window.isHidden = true }
+        coordinator.render(html: deep, allowRemoteContent: false, in: webView)
+        coordinator.render(html: normal, allowRemoteContent: false, in: webView)
+        try await waitUntil {
+            _ = try? await webView.evaluateJavaScript("0")
+            return loaded == 1
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await flag(webView, "document.getElementById('p') !== null"))
+        #expect(texted == 0)
+    }
+
     @Test("A right-to-left page still renders right to left, rewritten or not")
     func rightToLeft() async throws {
         let page = #"<html dir="rtl" lang="ar"><head></head><body><p id="p">مرحبا <a href="https://example.com/">example.com</a></p></body></html>"#
