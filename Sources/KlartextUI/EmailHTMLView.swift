@@ -153,6 +153,8 @@ public struct EmailHTMLView: UIViewRepresentable {
         private(set) var load = 0
         private(set) var navigation: WKNavigation?
         private var terminations = 0
+        private var lastTermination: Date?
+        var crashWindow: TimeInterval = 60
         private var preparing = 0
 
         /// Compiles the content rules a page loads under; tests can delay it.
@@ -371,10 +373,15 @@ public struct EmailHTMLView: UIViewRepresentable {
 
         /// WebKit rebuilds the page's interactions, drag included, when its process
         /// is relaunched, and shows nothing until the page is loaded again. A page
-        /// that keeps killing its process is loaded again once, then shown as text.
+        /// that keeps killing its process is loaded again once, then shown as text;
+        /// a kill long after the last one, as when iOS backgrounds the app, counts as
+        /// the first.
         public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             (webView as? PageWebView)?.refuseDrags()
             guard let html = lastHTML, let allowRemoteContent = lastAllowRemote else { return }
+            let now = Date()
+            if let last = lastTermination, now.timeIntervalSince(last) > crashWindow { terminations = 0 }
+            lastTermination = now
             terminations += 1
             switch terminations {
             case 1:

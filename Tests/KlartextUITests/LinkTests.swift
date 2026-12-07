@@ -64,6 +64,36 @@ struct LinkTests {
         #expect(dragsAllowed(in: webView) == 0)
     }
 
+    @Test("A crash long after the last one loads the page again, not as text")
+    func relaunchCountRestarts() async throws {
+        let coordinator = EmailHTMLView.Coordinator()
+        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
+        var loaded = 0
+        var texted = 0
+        coordinator.crashWindow = 1
+        coordinator.onLoad = { _ in loaded += 1 }
+        coordinator.onText = { texted += 1 }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        window.isHidden = false
+        window.addSubview(webView)
+        webView.frame = window.bounds
+        defer { window.isHidden = true }
+        coordinator.render(html: #"<p id="p">Hello</p>"#, allowRemoteContent: false, in: webView)
+        for expected in [1, 2, 3] {
+            if expected > 1 {
+                try await Task.sleep(for: .seconds(1.5))
+                webView.perform(NSSelectorFromString("_killWebContentProcess"))
+            }
+            try await waitUntil {
+                _ = try? await webView.evaluateJavaScript("0")
+                return loaded == expected
+            }
+            #expect(loaded == expected)
+        }
+        #expect(try await flag(webView, "document.getElementById('p') !== null"))
+        #expect(texted == 0)
+    }
+
     @Test("Drags stay off after the page's process is relaunched, and the page comes back")
     func dragsAfterRelaunch() async throws {
         let coordinator = EmailHTMLView.Coordinator()
