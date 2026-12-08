@@ -192,20 +192,30 @@ struct AnchorMarkTests {
         #expect(try await string(page, "return document.querySelector('a').innerText") == "x.example/p")
     }
 
-    @Test("An address in a drawing or a formula is drawn at its size")
+    @Test("An address for a link in a drawing or a formula is written after it, where the drawing's styles cannot reach it")
     func addressInDrawing() async throws {
-        let page = try await marked(#"""
-        <svg width="300" height="40"><text y="30" font-size="2"><a href="https://evil.example/s"><tspan>svg</tspan></a></text></svg>
-        <math style="font-size:2px"><a href="https://evil.example/m"><mi>m</mi></a></math>
-        """#) { facts in .replaceText(facts.index == 0 ? "evil.example/s" : "evil.example/m", marked: true) }
-        for index in [0, 1] {
-            let height = try await number(page, "return document.querySelectorAll('[\(mark)=address]')[\(index)].getBoundingClientRect().height")
-            #expect(height >= 15, "\(index): \(height)")
+        let drawings = [
+            #"<svg width="300" height="40"><text y="30" font-size="2"><a href="https://evil.example/path"><tspan>Click</tspan></a></text></svg>"#,
+            #"<svg width="300" height="40"><a href="https://evil.example/path"><rect width="20" height="20" fill="blue"/></a></svg>"#,
+            #"<svg width="300" height="40" viewBox="0 0 3000 400"><text y="300"><a href="https://evil.example/path">Click</a></text></svg>"#,
+            #"<math style="font-size:2px"><a href="https://evil.example/path"><mi>m</mi></a></math>"#,
+        ]
+        let sheet = "<style>a tspan, a text, svg a, svg text { fill-opacity:0 !important; stroke:#fff !important; stroke-width:40px !important; baseline-shift:-3000px !important; font-size:0 !important }</style>"
+        let plain = try await red(try await marked(linkPage(), address))
+        for drawing in drawings {
+            for page in [drawing, sheet + drawing] {
+                let shown = try await marked(page, address)
+                #expect(try await number(shown, "return document.querySelectorAll('svg [\(mark)=address], math [\(mark)=address]').length") == 0, "\(page)")
+                let height = try await number(shown, "return document.querySelector('[\(mark)=address]').getBoundingClientRect().height")
+                #expect(height >= 15, "\(page): \(height)")
+                let count = try await red(shown)
+                #expect(Double(count) >= Double(plain) * 0.8, "\(page): \(count) of \(plain)")
+            }
         }
     }
 
     private func linkPage(style: String = "", sheet: String = "") -> String {
-        #"<style>a:link, a { \#(style) } \#(sheet)</style><p><a href="https://evil.example/path" style="\#(style.replacingOccurrences(of: "'", with: "&#39;"))">Click</a></p>"#
+        #"<style>a:link, a { \#(style) } \#(sheet)</style><p><a href="https://evil.example/path" style="\#(style.replacingOccurrences(of: "'", with: "&#39;"))">Click</a><i style="display:inline-block;width:300px;height:30px;background:#fff"></i></p>"#
     }
 
     private let stylesBothModes = [
@@ -248,6 +258,10 @@ struct AnchorMarkTests {
             "a::after { content:''; position:absolute; width:900px; height:90px; background:#fff }",
             "a span::before { content:''; position:absolute; width:900px; height:90px; background:#fff }",
             "@layer sender { a::before { content:'' !important; position:absolute; width:900px; height:90px; background:#fff } }",
+            "p { display:flex } a { width:0; overflow:hidden }",
+            "p { display:flex } a { flex:0 0 0px; min-width:0 }",
+            "p { display:flex; background:#fff } a { z-index:-1 }",
+            "p { display:grid; background:#fff } a { z-index:-1 }",
         ] {
             try await expectRedKept(linkPage(sheet: sheet), baseline: baseline, sheet, address)
         }
@@ -270,6 +284,23 @@ struct AnchorMarkTests {
         }
     }
 
+    @Test("A flex or grid container cannot move an address or a host out of its place")
+    func flexAndGridPlace() async throws {
+        let moves = [
+            ("p { display:flex } p::before { content:''; flex:0 0 2000px; order:1 } a { order:2 }", "address"),
+            ("p { display:grid; grid-template-columns:repeat(1000, 1px) } a { grid-column:999 }", "address"),
+            ("p { display:grid; grid-template-areas:'x y'; grid-template-columns:2000px 10px } a { grid-area:y }", "address"),
+            ("p { display:flex } p::before { content:''; flex:0 0 2000px; order:1 } a + span { order:2 }", "host"),
+            ("p { display:grid; grid-template-columns:repeat(1000, 1px) } a + span { grid-column:999 }", "host"),
+            ("p { display:grid; grid-template-areas:'x y w z'; grid-template-columns:auto auto 2000px 10px } a + span { grid-area:z }", "host"),
+        ]
+        for (sheet, role) in moves {
+            let page = try await marked(linkPage(sheet: sheet), role == "address" ? address : { _ in .mark(after: " (evil.example)") })
+            let left = try await number(page, "return document.querySelector('[\(mark)=\(role)]').getBoundingClientRect().left")
+            #expect(left >= 0 && left < 200, "\(sheet): \(left)")
+        }
+    }
+
     @Test("A link's own style or a sender sheet cannot draw a marked link or its host out of sight")
     func markedOutOfSight() async throws {
         let marking = { (_: AnchorFacts) in AnchorRewrite.mark(after: " (evil.example)") }
@@ -286,6 +317,11 @@ struct AnchorMarkTests {
             "p { display:flex } a + span { width:0; height:0; overflow:hidden; contain:strict }",
             "a + span { outline:60px solid white; outline-offset:-30px; border-left:5000px solid white }",
             "a::before { content:''; position:absolute; width:900px; height:90px; background:#fff }",
+            "p { display:flex } a + span { width:0 }",
+            "p { display:flex } a + span { max-width:0; max-height:0 }",
+            "p { display:flex } a + span { flex:0 0 0px }",
+            "p { display:flex; background:#fff } a + span { z-index:-1 }",
+            "p { display:grid; background:#fff } a + span { z-index:-1 }",
         ] {
             try await expectRedKept(linkPage(sheet: sheet), baseline: baseline, sheet, marking)
         }

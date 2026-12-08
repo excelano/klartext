@@ -309,14 +309,17 @@ struct AnchorRewriterTests {
             }
         }
         let host = try declarations(try #require(try role(document, "host").first))
-        #expect(host.contains("text-decoration:none!important"))
+        for declaration in ["text-decoration:none", "width:auto", "min-width:0", "z-index:auto", "order:0", "grid-area:auto"] {
+            #expect(host.contains(declaration + "!important"), "\(declaration)")
+        }
     }
 
     private let addressResets = [
         "display:inline", "visibility:visible", "opacity:1", "position:static", "float:none", "font-size:max(15px,1em)",
         "font-family:sans-serif", "letter-spacing:normal", "word-spacing:normal", "vertical-align:baseline", "margin:0",
         "padding:0", "text-indent:0", "transform:none", "zoom:1", "filter:none", "clip-path:none", "mask:none",
-        "text-decoration:none", "line-height:normal", "overflow:visible",
+        "text-decoration:none", "line-height:normal", "overflow:visible", "width:auto", "height:auto", "max-width:none",
+        "max-height:none", "min-width:0", "min-height:0", "z-index:auto", "order:0", "grid-area:auto", "flex:none",
     ]
 
     private let holderResets = [
@@ -324,6 +327,8 @@ struct AnchorRewriterTests {
         "zoom:1", "transform:none", "translate:none", "scale:none", "rotate:none", "clip-path:none", "filter:none",
         "mask:none", "mix-blend-mode:normal", "text-decoration:none", "line-height:normal", "font-size:max(15px,1em)",
         "letter-spacing:normal", "word-spacing:normal", "vertical-align:baseline", "margin:0", "padding:0", "outline:none",
+        "width:auto", "height:auto", "max-width:none", "max-height:none", "min-width:0", "min-height:0", "z-index:auto",
+        "order:0", "grid-area:auto", "flex:none",
     ]
 
     @Test("A link shown as its address holds one address span, which keeps its size and place whatever the sender sets")
@@ -385,16 +390,25 @@ struct AnchorRewriterTests {
         }
     }
 
-    @Test("An address in a drawing or a formula is written in an element the parser keeps there")
+    @Test("An address for a link in a drawing or a formula is a span after the outermost drawing, and the link is emptied")
     func addressInDrawing() throws {
         let document = try rewritten(#"""
-        <svg><text y="20"><a href="https://evil.example/s"><tspan>svg</tspan></a></text></svg>
-        <math><a href="https://evil.example/m"><mi>m</mi></a></math>
-        """#) { facts in .replaceText(facts.index == 0 ? "evil.example/s" : "evil.example/m", marked: true) }
+        <p id="s"><svg><text y="20"><a href="https://evil.example/s"><tspan>svg</tspan></a></text><g><a href="https://evil.example/t"><rect/></a></g></svg></p>
+        <p id="m"><math><mrow><a href="https://evil.example/m"><mi>m</mi></a></mrow></math></p>
+        """#) { facts in .replaceText(["evil.example/s", "evil.example/t", "evil.example/m"][facts.index], marked: true) }
         let written = try role(document, "address")
-        #expect(written.map { $0.tagName() } == ["tspan", "mtext"])
-        #expect(try written.map { try $0.text() } == ["evil.example/s", "evil.example/m"])
-        #expect(try document.select("span").isEmpty())
+        #expect(written.map { $0.tagName() } == ["span", "span", "span"])
+        #expect(try written.map { try $0.text() } == ["evil.example/s", "evil.example/t", "evil.example/m"])
+        #expect(try written.map { try $0.parent()?.attr("id") ?? "" } == ["s", "s", "m"])
+        #expect(try written.map { try $0.previousElementSibling()?.tagName() ?? "" } == ["svg", "span", "math"])
+        let written0 = try declarations(written[0])
+        for declaration in addressResets + ["color:#C62828", "-webkit-text-fill-color:#C62828", "font-weight:bold"] {
+            #expect(written0.contains(declaration + "!important"), "\(declaration)")
+        }
+        for link in try document.select("a").array() {
+            #expect(link.getChildNodes().isEmpty)
+            #expect(try isMarked(link))
+        }
     }
 
     @Test("A page with only approved links shown as their addresses gets the sheet that stops their generated content")

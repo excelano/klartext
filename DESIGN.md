@@ -266,34 +266,41 @@ A marked link and every element inside it get the mark colour as `color`, `-webk
 and `fill`, bold weight, and resets for what would repaint, hide or add to its text
 (`-webkit-text-stroke`, `text-shadow`, `filter`, `mix-blend-mode`, `-webkit-text-security`,
 `font-size-adjust`, `list-style`, `content`), move it off its line or cover it (`vertical-align`,
-`letter-spacing`, `word-spacing`, `outline`), and a decoration of another colour, thickness or offset
-than the text's own; the link itself gets `overflow: visible` and `text-overflow: clip`. All are inline `!important` declarations appended to the element's own
-`style`. Before anything is appended, the sender's `style` is read by a CSS Syntax Level 3
-tokenizer, over Unicode scalars, with newlines only LF, CR and FF; if it ends inside a string,
-comment, url, function or block, or on an escape, it would swallow what follows, so it is dropped
-from that element, and a well-formed one is kept with the appended declarations after it. The same
-holds for the `anchor-name` and `anchor-scope` on a locked image and the `anchor-scope` on its
-ancestors. The text after a link is a `<span>` placed right after it, or after the outermost
-`<svg>` or `<math>` for a link inside a drawing or a formula, styled the same way and pinned to
-stay inline, visible, unmoved, left to right, unbroken and at least `afterMinimumSize` pixels, with
-no background, border, outline or decoration of its own.
+`letter-spacing`, `word-spacing`, `outline`), and a decoration of another colour, thickness or
+offset than the text's own; the link itself gets `overflow: visible` and `text-overflow: clip`. All
+are inline `!important` declarations appended to the element's own `style`. Before anything is
+appended, the sender's `style` is read by a CSS Syntax Level 3 tokenizer, over Unicode scalars, with
+newlines only LF, CR and FF; if it ends inside a string, comment, url, function or block, or on an
+escape, it would swallow what follows, so it is dropped from that element, and a well-formed one is
+kept with the appended declarations after it. The same holds for the `anchor-name` and
+`anchor-scope` on a locked image and the `anchor-scope` on its ancestors. The text after a link is a
+`<span>` placed right after it, or after the outermost `<svg>` or `<math>` for a link inside a
+drawing or a formula, styled the same way and pinned to stay inline, visible, unmoved, left to
+right, unbroken and at least `afterMinimumSize` pixels, with no background, border, outline or
+decoration of its own. As a flex or grid item it keeps its content's size, its place in order and
+its own grid area, and stays above its container's background.
 
-A `replaceText` link holds one element in place of everything it held, marked as an address and
-holding the text: a `<span>`, or a `<tspan>` in a drawing and an `<mtext>` in a formula, where an
-HTML element would end the drawing or formula when WebKit parses the page. That element is pinned
-as the host after a link is, but keeps the link's colour and weight unless the link is marked,
-with a fill of the current colour. The link around it, marked or approved, gets a mark of its own
-and inline declarations that stop it hiding, moving, zooming, transforming, filtering, clipping,
-masking, blending, decorating, outlining, spacing or shrinking what it holds: it stays inline,
-static, unfloated and unclipped, with no margin, padding or border, a normal line height and a
-size of at least `afterMinimumSize` pixels. WebKit draws every one of these properties, and a
-decoration on the link would reach the text inside it, so the link's own is removed. Inline declarations cannot reach pseudo-elements, so a marked page also
-gets a stylesheet, first in `<head>`, whose rules sit in a cascade layer named with the process's
-random token: a layer declared first wins over every other `!important` rule a sender writes,
-layered or not, whatever its specificity. It gives first letters, first lines and placeholders the
-mark colour, removes generated content and list markers from the marks, and sets `anchor-scope:
-none` everywhere. A page with an address and no marked link gets the sheet too, which removes
-generated content from the address and the link around it.
+A `replaceText` link holds one `<span>` in place of everything it held, marked as an address and
+holding the text. A link inside a drawing or a formula is emptied instead, and its address span is
+placed after the outermost `<svg>` or `<math>` as the host would be, since an HTML element inside
+would end the drawing or formula when WebKit parses the page, and a drawing's own styles could hide
+text inside it. The address span is pinned as the host after a link is, but keeps the link's colour
+and weight unless the link is marked, with a fill of the current colour; one placed after a drawing
+for a marked link is drawn in the mark colour and weight itself. A link holding its address,
+marked or approved, gets a mark of its own and inline declarations that stop it hiding, moving,
+zooming, transforming, filtering, clipping, masking, blending, decorating, outlining, spacing or
+shrinking what it holds: it stays inline, static, unfloated and unclipped, with no margin, padding
+or border, a normal line height, a size of at least `afterMinimumSize` pixels, and the host's flex
+and grid resets. WebKit draws every one of these properties, and a decoration on the link would
+reach the text inside it, so the link's own is removed.
+
+Inline declarations cannot reach pseudo-elements, so a marked page also gets a stylesheet, first in
+`<head>`, whose rules sit in a cascade layer named with the process's random token: a layer
+declared first wins over every other `!important` rule a sender writes, layered or not, whatever
+its specificity. It gives first letters, first lines and placeholders the mark colour, removes
+generated content and list markers from the marks, and sets `anchor-scope: none` everywhere. A page
+with an address and no marked link gets the sheet too, which removes generated content from the
+address and the link around it.
 
 These declarations hold on the marks themselves. An element around a link can still filter,
 scale, transform, clip, cover or fade it, or give it a background of the mark colour, and no

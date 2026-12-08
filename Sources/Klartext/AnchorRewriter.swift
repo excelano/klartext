@@ -265,36 +265,35 @@ private final class MarkWriter {
             }
         case .replaceText(let text, let marked):
             wroteMarks = true
-            let address = try span("address", style: addressStyle, tag: addressTag(in: anchor))
+            let drawn = outermostDrawing(of: anchor) != nil
+            let address = try span("address", style: drawn && marked ? hostStyle : addressStyle)
             try address.appendChild(TextNode(text, nil))
             try anchor.empty()
-            try anchor.appendChild(address)
-            try anchor.attr(Klartext.holderAttribute, "address")
-            try append(holderStyle, to: anchor)
+            if drawn {
+                try place(address, after: anchor)
+            } else {
+                try anchor.appendChild(address)
+                try anchor.attr(Klartext.holderAttribute, "address")
+                try append(holderStyle, to: anchor)
+            }
             if marked {
                 try markLink(anchor)
             }
         }
     }
 
+    private func outermostDrawing(of anchor: Element) -> Element? {
+        anchor.parents().array().last { ["svg", "math"].contains($0.tagName()) }
+    }
+
     private func place(_ host: Element, after anchor: Element) throws {
-        guard let drawing = anchor.parents().array().last(where: { ["svg", "math"].contains($0.tagName()) }) else {
+        guard let drawing = outermostDrawing(of: anchor) else {
             try anchor.after(host)
             return
         }
         let key = ObjectIdentifier(drawing)
         try (lastAfterDrawing[key] ?? drawing).after(host)
         lastAfterDrawing[key] = host
-    }
-
-    /// An HTML element in a drawing or a formula would end it when WebKit parses the
-    /// page, so an address there is written in the element that language keeps.
-    private func addressTag(in anchor: Element) -> String {
-        switch anchor.parents().first(where: { ["svg", "math"].contains($0.tagName()) })?.tagName() {
-        case "svg": "tspan"
-        case "math": "mtext"
-        default: "span"
-        }
     }
 
     private func markLink(_ anchor: Element) throws {
@@ -345,8 +344,8 @@ private final class MarkWriter {
         try body.appendChild(badge)
     }
 
-    private func span(_ role: String, style: String, tag: String = "span") throws -> Element {
-        try Element(Tag.valueOf(tag), "")
+    private func span(_ role: String, style: String) throws -> Element {
+        try Element(Tag.valueOf("span"), "")
             .attr(Klartext.markAttribute, role)
             .attr("style", style)
     }
@@ -395,8 +394,15 @@ private final class MarkWriter {
             "font-stretch: normal", "font-feature-settings: normal", "font-variation-settings: normal",
             "text-emphasis: none", "-webkit-text-size-adjust: 100%", "-webkit-box-reflect: none", "background: none",
             "text-decoration: none", "overflow: visible", "contain: none", "content-visibility: visible",
-        ]
+        ] + boxing
     }
+
+    /// What a flex or grid container could do to an item it holds: size it to
+    /// nothing, move it out of view, or paint it under its own background.
+    private let boxing = [
+        "width: auto", "height: auto", "max-width: none", "max-height: none", "min-width: 0", "min-height: 0",
+        "flex: none", "order: 0", "grid-area: auto", "z-index: auto",
+    ]
 
     private var hostStyle: String {
         important(colouring + pinned)
@@ -416,7 +422,7 @@ private final class MarkWriter {
             "-webkit-mask-box-image: none", "mix-blend-mode: normal", "text-decoration: none", "line-height: normal",
             minimumSize, "letter-spacing: normal", "word-spacing: normal", "vertical-align: baseline", "margin: 0",
             "padding: 0", "border: 0", "outline: none",
-        ])
+        ] + boxing)
     }
 
     var sheet: String {
