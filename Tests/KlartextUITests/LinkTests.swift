@@ -341,6 +341,18 @@ struct LinkTests {
         #expect(try await flag(webView, "document.head.querySelector('meta[name=color-scheme]') !== null"))
     }
 
+    @Test("No style sheet or font loads from an address, data: included")
+    func noStyleSheetLoads() async throws {
+        let css = "%23p%7Bdisplay%3Anone%7D"
+        let (webView, _, _, window) = try await windowed(#"""
+        <link rel="stylesheet" href="data:text/css,\#(css)"><style>@import url("data:text/css,\#(css)");</style><p id="p">Hello</p>
+        """#)
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await flag(webView, "getComputedStyle(document.getElementById('p')).display === 'block'"))
+        #expect(try await flag(webView, #"document.querySelector('head > meta[http-equiv="Content-Security-Policy"]') !== null"#))
+    }
+
     @Test("Nothing inside a noscript reaches the page, so a parser that reads it as text cannot find markup the rewriter never saw")
     func noscriptRemoved() async throws {
         let payload = #"<div id="x" contenteditable style="-webkit-user-modify:read-write!important">edit</div><a href="https://evil.example/">bank</a>"#

@@ -299,6 +299,11 @@ public struct EmailHTMLView: UIViewRepresentable {
         }
 
 
+        /// No font file loads, so a face the sender names after a family Klartext's
+        /// marks use cannot draw them, and no style sheet loads from an address, so
+        /// none arrives that the rewrite never read.
+        nonisolated static let policy = #"<meta http-equiv="Content-Security-Policy" content="font-src 'none'; style-src 'unsafe-inline'">"#
+
         /// Email HTML often omits a mobile viewport, so WKWebView lays it out at a
         /// desktop width and it shows zoomed out and overflowing. Inject a
         /// device-width viewport (only when the mail doesn't set its own, so
@@ -316,6 +321,7 @@ public struct EmailHTMLView: UIViewRepresentable {
                 #"<meta name="color-scheme" content="light">"#
                 + "<style>img,video{max-width:100%;height:auto;}html,body{background:#fff;}body{margin:0;-webkit-text-size-adjust:100%;}</style>"
                 + "<style>\(Klartext.readOnlySheet)</style>"
+                + policy
             return try? Klartext.pageDocument(
                 html,
                 head: head,

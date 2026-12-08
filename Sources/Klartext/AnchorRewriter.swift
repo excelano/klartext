@@ -125,6 +125,7 @@ enum AnchorRewriter {
             }
         }
         let math = try PageTree.align(document, deadline: deadline)
+        try withoutFonts(document, deadline: deadline)
         try each(secondDocuments, in: document, deadline) { try $0.remove() }
         for element in try document.getAllElements().array() {
             try deadline.check()
@@ -170,6 +171,26 @@ enum AnchorRewriter {
             if style.lowercased().contains("modify") || style.contains("\\") {
                 try append("-webkit-user-modify: read-only !important", to: element, deadline: deadline)
             }
+        }
+    }
+
+    /// Removes every `@font-face` and `@import` from the page's style sheets. A face
+    /// the sender names after a family the marks use, `-webkit-sans-serif` for
+    /// `sans-serif`, would draw their text in glyphs of its choosing, and an import
+    /// could bring one in. A sheet in a drawing that holds a character reference is
+    /// removed, since WebKit decodes it there and this reading would not.
+    private static func withoutFonts(_ document: Document, deadline: Deadline) throws {
+        for sheet in try document.select("style").array() {
+            try deadline.check()
+            let css = sheet.data()
+            if css.contains("&"), sheet.parents().array().contains(where: { ["svg", "math"].contains($0.tagName()) }) {
+                try sheet.remove()
+                continue
+            }
+            let kept = try StyleAttribute.withoutAtRules(css, named: ["font-face", "import"], deadline: deadline)
+            guard kept != css else { continue }
+            try sheet.empty()
+            try sheet.appendChild(DataNode(Array(kept.utf8), []))
         }
     }
 
@@ -401,7 +422,7 @@ private final class MarkWriter {
     /// nothing, move it out of view, or paint it under its own background.
     private let boxing = [
         "width: auto", "height: auto", "max-width: none", "max-height: none", "min-width: 0", "min-height: 0",
-        "flex: none", "order: 0", "grid-area: auto", "z-index: auto",
+        "flex: none", "order: 0", "grid-area: auto", "z-index: auto", "columns: auto", "column-rule: none",
     ]
 
     private var hostStyle: String {

@@ -243,24 +243,30 @@ public extension Klartext {
     ) throws -> String
 }
 ```
-`rewriteAnchors` first makes the page one whose every followable link it can see, with the
-address WebKit will follow. It removes `<base>`, so no relative address resolves anywhere;
-writes each `<a>`'s `href` the way the URL parser reads it, without tab, line feed or carriage
-return and without control characters or spaces at either end; turns an SVG link's `xlink:href`
-into `href`; drops `href` from `<area>` and from MathML elements other than `<a>`, and `ismap`
-from images, which would add the click's position to the address; and removes
-elements that make a second document or replace this one: `iframe`, `frame`, `frameset`,
-`object`, `embed`, `applet`, `portal`, `fencedframe`, `meta` with `http-equiv`, and an SVG
-`<use>` that refers outside the page. SVG animation elements (`set`, `animate`, `animateMotion`,
-`animateTransform`, `animateColor`, `discard`) are removed, since an animation can change a
-link's address, or a `<use>`'s reference, after the rewrite; the page's drawings show their
-first frame. It also removes what would let WebKit read the page differently from SwiftSoup:
-`usemap` on images, `shadowrootmode` on templates, and any raw text element (`style`, `script`,
-`xmp`, `iframe`, `noembed`, `noframes`, `plaintext`) inside SVG or MathML whose text holds a `<`,
-which WebKit would read as markup. A `plaintext` element becomes a `pre`, so it cannot turn the rest
-of the page into text. The facts are then gathered for every `<a href>`, in HTML, SVG or MathML,
-before anything changes, `decide` is asked once per link in document order, and the page is
-returned re-serialized by SwiftSoup.
+`rewriteAnchors` first makes the page one whose every followable link it can see, with the address
+WebKit will follow. It removes `<base>`, so no relative address resolves anywhere; writes each
+`<a>`'s `href` the way the URL parser reads it, without tab, line feed or carriage return and
+without control characters or spaces at either end; turns an SVG link's `xlink:href` into `href`;
+drops `href` from `<area>` and from MathML elements other than `<a>`, and `ismap` from images, which
+would add the click's position to the address; and removes elements that make a second document or
+replace this one: `iframe`, `frame`, `frameset`, `object`, `embed`, `applet`, `portal`,
+`fencedframe`, `meta` with `http-equiv`, and an SVG `<use>` that refers outside the page. SVG
+animation elements (`set`, `animate`, `animateMotion`, `animateTransform`, `animateColor`,
+`discard`) are removed, since an animation can change a link's address, or a `<use>`'s reference,
+after the rewrite; the page's drawings show their first frame. It also removes what would let WebKit
+read the page differently from SwiftSoup: `usemap` on images, `shadowrootmode` on templates, and any
+raw text element (`style`, `script`, `xmp`, `iframe`, `noembed`, `noframes`, `plaintext`) inside SVG
+or MathML whose text holds a `<`, which WebKit would read as markup. A `plaintext` element becomes a
+`pre`, so it cannot turn the rest of the page into text. Every `@font-face` and `@import` rule is
+removed from every `<style>`, at any depth inside other rules, by the same tokenizer that reads
+inline styles, read again after each removal until none is left; a `<style>` inside SVG or MathML
+that holds a `&` is removed whole, since WebKit decodes character references there and the tokenizer
+would not. A face the sender named after a family the marks use, such as `-webkit-sans-serif`, the
+name WebKit gives `sans-serif`, would otherwise draw the address and host in glyphs of the sender's
+choosing, from `local()` or a `data:` file, and an import could bring such a face in. Designed mail
+therefore loses its embedded web fonts on a rewritten page and is drawn in the system's. The facts
+are then gathered for every `<a href>`, in HTML, SVG or MathML, before anything changes, `decide` is
+asked once per link in document order, and the page is returned re-serialized by SwiftSoup.
 
 A marked link and every element inside it get the mark colour as `color`, `-webkit-text-fill-color`
 and `fill`, bold weight, and resets for what would repaint, hide or add to its text
@@ -305,12 +311,15 @@ generated content and list markers from the marks, and sets `anchor-scope: none`
 with an address and no marked link gets the sheet too, which removes generated content from the
 address and the link around it.
 
-These declarations hold on the marks themselves. An element around a link can still filter,
-scale, transform, clip, cover or fade it, or give it a background of the mark colour, and no
-declaration inside can undo that; the app's check on a tapped link stays the guarantee. The
-position the marks keep is likewise only what their own properties decide: a flex or grid
-container's template and auto-placement can still put a link, its host or its address where it
-chooses, as any element around a link can.
+These declarations hold on the marks themselves. An element around a link can still filter, scale,
+transform, clip, cover or fade it, or give it a background of the mark colour, and no declaration
+inside can undo that; the app's check on a tapped link stays the guarantee. The position the marks
+keep is likewise only what their own properties decide: a flex or grid container's template and
+auto-placement can still put a link, its host or its address where it chooses, as any element around
+a link can. Text beside a link can also imitate or extend its address or host: a red bold
+"paypal.com/" just before it, a list marker, or a ruby annotation reads as part of what the marks
+wrote, and no boundary around that text can be made unforgeable. The marks cover only the styling of
+what Klartext writes; the link panel stays the guarantee.
 
 A lock badge is a `<span>` at the end of `<body>`, drawn as a padlock in the badge colours, tied to
 the image by CSS anchor positioning (the image gets an inline `anchor-name`, and it and each of its
@@ -695,19 +704,21 @@ at the new page's end if it is shorter. A different `identity`, or none, starts 
 Nothing in a message reaches the network unless the consumer opts in. A `WKContentRuleList` blocks
 every load of any scheme and exempts only what never leaves the device: the locally loaded document
 (`about:`), `cid:` parts and `data:` bytes. `allowRemoteContent` adds one exemption, remote images,
-and nothing else: stylesheets, scripts, fonts, frames, sockets and navigations stay blocked. This
-is a privacy gate, not a convenience toggle: remote images are tracking pixels and a new external
-destination, so loading them is the consumer's explicit choice. Even with the gate open, an `<img>`
-or SVG `<image>` that is a likely beacon has its remote `src`, `srcset` and `href` removed before
-the page loads, keeping the element so the layout does not shift: declared `width` and `height`
-whose product is at most 25 square pixels, or an inline `style` giving `width`, `height`,
-`max-width` or `max-height` of 1px or less, `display:none` or `visibility:hidden`. A repeated
-address is not a signal, since newsletters repeat icons, and `data:` and `cid:` images are never
-touched. The edit is made on the parsed page the view serializes for its head. The filter is a best
-effort: an SVG `feImage`, a `<picture>` `<source>` and a CSS background still load a remote image
-once the gate is open, whatever its size. WebKit's rule regex has no alternation, so each exempt
-scheme is its own rule. If the rule list fails to compile, the view shows the message as plain text
-rather than load it ungated.
+and nothing else: stylesheets, scripts, fonts, frames, sockets and navigations stay blocked. The
+page also opens with a Content-Security-Policy of `font-src 'none'; style-src 'unsafe-inline'`, so
+no font file and no style sheet loads from any address, `data:` and `cid:` included, whether or not
+the page was rewritten. This is a privacy gate, not a convenience toggle: remote images are tracking
+pixels and a new external destination, so loading them is the consumer's explicit choice. Even with
+the gate open, an `<img>` or SVG `<image>` that is a likely beacon has its remote `src`, `srcset`
+and `href` removed before the page loads, keeping the element so the layout does not shift: declared
+`width` and `height` whose product is at most 25 square pixels, or an inline `style` giving `width`,
+`height`, `max-width` or `max-height` of 1px or less, `display:none` or `visibility:hidden`. A
+repeated address is not a signal, since newsletters repeat icons, and `data:` and `cid:` images are
+never touched. The edit is made on the parsed page the view serializes for its head. The filter is a
+best effort: an SVG `feImage`, a `<picture>` `<source>` and a CSS background still load a remote
+image once the gate is open, whatever its size. WebKit's rule regex has no alternation, so each
+exempt scheme is its own rule. If the rule list fails to compile, the view shows the message as
+plain text rather than load it ungated.
 
 The message's own scripts never run, forms do not submit, and each view gets a non-persistent data
 store, so no cookie or storage outlives it. `allowsContentJavaScript` is off, which stops the

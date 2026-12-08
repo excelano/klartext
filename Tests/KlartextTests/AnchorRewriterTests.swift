@@ -241,6 +241,34 @@ struct AnchorRewriterTests {
         #expect(document.head()?.getAttributes()?.asList().isEmpty == true)
     }
 
+    @Test("Every @font-face and @import is removed from the page's sheets, at any depth, and the rest is kept")
+    func fontsRemoved() throws {
+        let face = #"@font-face { font-family: "-webkit-sans-serif"; src: local("ZapfDingbatsITC") }"#
+        let sheets = [
+            face, "@media all { \(face) p { color: red } }", "@supports (display: block) { \(face) }",
+            "@layer sender { \(face) }", "@container (min-width: 0) { \(face) }", "@scope (p) { \(face) }",
+            "@media all { @supports (x: y) { \(face) } }", #"@FONT-FACE { src: local("a") }"#, #"@font\-face { src: local("a") }"#,
+            #"@f\6f nt-face { src: local("a") }"#, #"@import url("data:text/css,p{}");"#, "@import 'x.css' screen;",
+            #"@import url(data:text/css,p{}) supports(display: block);"#, "@font-@import x;face { src: local(a) }",
+            "@font-face { src: local(a) ", "p { color: red; @font-face { src: local(a) } }",
+            "@font-face ( { } ) { src: local(a) }",
+        ]
+        for sheet in sheets {
+            let document = try rewritten("<style>\(sheet) b { color: blue }</style><p>x</p>") { _ in .leave }
+            let css = try document.select("style").array().map { $0.data() }.joined()
+            #expect(!css.lowercased().contains("@font-face"), "\(sheet): \(css)")
+            #expect(!css.lowercased().contains("@f\\"), "\(sheet): \(css)")
+            #expect(!css.contains("@import"), "\(sheet): \(css)")
+            if !sheet.hasPrefix("@font-face { src: local(a) ") || sheet.hasSuffix("}") {
+                #expect(css.contains("b { color: blue }"), "\(sheet): \(css)")
+            }
+        }
+        let quoted = try rewritten(#"<style>p::after { content: "@font-face" } /* @import x; */ b { color: blue }</style>"#) { _ in .leave }
+        #expect(try quoted.select("style").array().map { $0.data() }.joined().contains(#"content: "@font-face""#))
+        let drawing = try rewritten(#"<svg><style>&#64;font-face { src: local(a) }</style></svg><svg><style>text { fill: red }</style></svg>"#) { _ in .leave }
+        #expect(try drawing.select("svg style").array().map { $0.data() } == ["text { fill: red }"])
+    }
+
     @Test("Every rewritten page holds the read-only sheet in its real head, even with no link and a comment before it")
     func readOnlySheet() throws {
         for page in ["<p>no links here</p>", "<!-- <head> --><p>x</p><style>*{-webkit-user-modify:read-write !important}</style>"] {
@@ -328,7 +356,7 @@ struct AnchorRewriterTests {
         "mask:none", "mix-blend-mode:normal", "text-decoration:none", "line-height:normal", "font-size:max(15px,1em)",
         "letter-spacing:normal", "word-spacing:normal", "vertical-align:baseline", "margin:0", "padding:0", "outline:none",
         "width:auto", "height:auto", "max-width:none", "max-height:none", "min-width:0", "min-height:0", "z-index:auto",
-        "order:0", "grid-area:auto", "flex:none",
+        "order:0", "grid-area:auto", "flex:none", "columns:auto", "column-rule:none",
     ]
 
     @Test("A link shown as its address holds one address span, which keeps its size and place whatever the sender sets")

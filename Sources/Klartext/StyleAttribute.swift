@@ -7,10 +7,41 @@ enum StyleAttribute {
         return try tokenizer.run(deadline)
     }
 
+    /// The style sheet with every at-rule of the given lowercase names removed, at
+    /// any depth. Removing one joins the text on either side, which could form a new
+    /// one, so the sheet is read again until none is left.
+    static func withoutAtRules(_ css: String, named names: Set<String>, deadline: Deadline) throws -> String {
+        var sheet = css
+        while true {
+            var tokenizer = Tokenizer(sheet)
+            try tokenizer.scan(deadline)
+            let ranges = try tokenizer.atRules(named: names, deadline: deadline)
+            guard !ranges.isEmpty else { return sheet }
+            var kept = String.UnicodeScalarView()
+            var from = 0
+            for range in ranges {
+                try deadline.check()
+                kept.append(contentsOf: tokenizer.input[from..<range.lowerBound])
+                kept.append(" ")
+                from = range.upperBound
+            }
+            kept.append(contentsOf: tokenizer.input[from...])
+            sheet = String(kept)
+        }
+    }
+
+    private enum Mark {
+        case open(Unicode.Scalar)
+        case close(Unicode.Scalar)
+        case semicolon
+        case atKeyword(String)
+    }
+
     private struct Tokenizer {
-        private let input: [Unicode.Scalar]
+        let input: [Unicode.Scalar]
         private var position = 0
         private var closers: [Unicode.Scalar] = []
+        private var marks: [(mark: Mark, at: Int)] = []
 
         init(_ css: String) {
             var scalars: [Unicode.Scalar] = []
@@ -44,6 +75,61 @@ enum StyleAttribute {
             return peek()
         }
 
+        /// Reads the whole sheet, noting its blocks, semicolons and at-keywords.
+        mutating func scan(_ deadline: Deadline) throws {
+            while position < input.count {
+                try deadline.check()
+                guard token() else { return }
+            }
+        }
+
+        /// Where each at-rule of the given names starts and ends, following CSS
+        /// Syntax: it ends at a semicolon outside any block, after its own `{}` block,
+        /// or before the `}` that closes the block around it.
+        func atRules(named names: Set<String>, deadline: Deadline) throws -> [Range<Int>] {
+            var ranges: [Range<Int>] = []
+            var index = 0
+            while index < marks.count {
+                try deadline.check()
+                guard case .atKeyword(let name) = marks[index].mark, names.contains(name.lowercased()) else {
+                    index += 1
+                    continue
+                }
+                let start = marks[index].at
+                var end = input.count
+                var open: [Unicode.Scalar] = []
+                index += 1
+                scanning: while index < marks.count {
+                    try deadline.check()
+                    let (mark, at) = marks[index]
+                    index += 1
+                    switch mark {
+                    case .open(let closer):
+                        open.append(closer)
+                    case .close(let closer):
+                        if open.last == closer {
+                            open.removeLast()
+                            if open.isEmpty, closer == "}" {
+                                end = at + 1
+                                break scanning
+                            }
+                        } else if open.isEmpty, closer == "}" {
+                            end = at
+                            index -= 1
+                            break scanning
+                        }
+                    case .semicolon where open.isEmpty:
+                        end = at + 1
+                        break scanning
+                    default:
+                        continue
+                    }
+                }
+                ranges.append(start..<end)
+            }
+            return ranges
+        }
+
         mutating func run(_ deadline: Deadline) throws -> Bool {
             while position < input.count {
                 try deadline.check()
@@ -69,13 +155,16 @@ enum StyleAttribute {
             case "#":
                 if isIdentCodePoint(peek()) || isValidEscape(peek(), peek(1)) { return identSequence() != nil }
             case "(":
-                closers.append(")")
+                open(")")
             case "[":
-                closers.append("]")
+                open("]")
             case "{":
-                closers.append("}")
+                open("}")
             case ")", "]", "}":
+                marks.append((.close(scalar), position - 1))
                 if closers.last == scalar { closers.removeLast() }
+            case ";":
+                marks.append((.semicolon, position - 1))
             case "+", ".":
                 if startsNumber(scalar, peek(), peek(1)) {
                     position -= 1
@@ -95,7 +184,11 @@ enum StyleAttribute {
             case "<":
                 if peek() == "!", peek(1) == "-", peek(2) == "-" { position += 3 }
             case "@":
-                if startsIdent(peek(), peek(1), peek(2)) { return identSequence() != nil }
+                if startsIdent(peek(), peek(1), peek(2)) {
+                    let start = position - 1
+                    guard let name = identSequence() else { return false }
+                    marks.append((.atKeyword(name), start))
+                }
             case "\\":
                 if isValidEscape(scalar, peek()) {
                     position -= 1
@@ -183,8 +276,13 @@ enum StyleAttribute {
                 let first = isWhitespace(peek()) ? peek(1) : peek()
                 if first != "\"", first != "'" { return url() }
             }
-            closers.append(")")
+            open(")")
             return true
+        }
+
+        private mutating func open(_ closer: Unicode.Scalar) {
+            marks.append((.open(closer), position - 1))
+            closers.append(closer)
         }
 
         private mutating func url() -> Bool {

@@ -284,6 +284,28 @@ struct AnchorMarkTests {
         }
     }
 
+    @Test("A message's own fonts cannot redraw the address or the host")
+    func senderFonts() async throws {
+        let marking = { (_: AnchorFacts) in AnchorRewrite.mark(after: " (evil.example)") }
+        for (decide, role) in [(address, "address"), (marking, "host")] {
+            let width = "return document.querySelector('[\(mark)=\(role)]').getBoundingClientRect().width"
+            let baseline = try await number(try await marked(linkPage(), decide), width)
+            #expect(baseline > 60)
+            for family in ["-webkit-sans-serif", "sans-serif", "Helvetica", "Helvetica Neue", "system-ui", "-apple-system", "Arial"] {
+                let face = #"@font-face { font-family: "\#(family)"; src: local("ZapfDingbatsITC"), local("Zapf Dingbats") }"#
+                let encoded = face.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+                for sheet in [
+                    face, "@media all { \(face) }", "@supports (display: block) { \(face) }", "@layer sender { \(face) }",
+                    "@container (min-width: 0) { \(face) }", "@scope (p) { \(face) }", "@import url(\"data:text/css,\(encoded)\");",
+                ] {
+                    let page = try await marked("<style>\(sheet)</style>" + linkPage(), decide)
+                    let shown = try await number(page, width)
+                    #expect(abs(shown - baseline) < 0.5, "\(role) \(family) \(sheet): \(shown) against \(baseline)")
+                }
+            }
+        }
+    }
+
     @Test("A flex or grid container cannot move an address or a host out of its place")
     func flexAndGridPlace() async throws {
         let moves = [
@@ -688,7 +710,9 @@ struct AnchorMarkTests {
             document.querySelectorAll('*').forEach(function (e) { for (var a of e.attributes) if (/^on/i.test(a.name)) scripted++; });
             return { links: links, decided: decided, unmarked: unmarked, unparsed: unparsed, base: document.baseURI, frames: window.frames.length,
                      framed: document.querySelectorAll('iframe, frame, object, embed, applet').length, scripted: scripted,
-                     url: location.href, external: external, refreshing: document.querySelectorAll('meta[http-equiv]').length };
+                     url: location.href, external: external, refreshing: Array.from(document.querySelectorAll('meta[http-equiv]')).filter(function (m) {
+                       return m.getAttribute('http-equiv') !== 'Content-Security-Policy' || m.getAttribute('content') !== "font-src 'none'; style-src 'unsafe-inline'";
+                     }).length };
             """, arguments: ["decided": decided, "mark": mark], in: nil, contentWorld: .defaultClient) as? [String: Any]
             #expect(found?["links"] as? [String] == found?["decided"] as? [String], "\(body): \(String(describing: found))")
             #expect((found?["unmarked"] as? NSNumber)?.intValue == 0, "\(body)")
