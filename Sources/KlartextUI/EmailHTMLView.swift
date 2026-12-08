@@ -153,8 +153,9 @@ public struct EmailHTMLView: UIViewRepresentable {
         private(set) var load = 0
         private(set) var navigation: WKNavigation?
         private var terminations = 0
-        private var lastTermination: Date?
+        private var lastTermination: TimeInterval?
         var crashWindow: TimeInterval = 60
+        var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
         private var preparing = 0
 
         /// Compiles the content rules a page loads under; tests can delay it.
@@ -379,8 +380,8 @@ public struct EmailHTMLView: UIViewRepresentable {
         public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             (webView as? PageWebView)?.refuseDrags()
             guard let html = lastHTML, let allowRemoteContent = lastAllowRemote else { return }
-            let now = Date()
-            if let last = lastTermination, now.timeIntervalSince(last) > crashWindow { terminations = 0 }
+            let now = uptime()
+            if let last = lastTermination, now - last > crashWindow { terminations = 0 }
             lastTermination = now
             terminations += 1
             switch terminations {

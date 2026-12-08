@@ -94,6 +94,37 @@ struct LinkTests {
         #expect(texted == 0)
     }
 
+    @Test("Crashes far apart by the uptime clock each count as the first, however close they are by the wall clock")
+    func relaunchCountUsesUptime() async throws {
+        let coordinator = EmailHTMLView.Coordinator()
+        let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
+        var loaded = 0
+        var texted = 0
+        var uptime: TimeInterval = 1_000
+        coordinator.uptime = { uptime }
+        coordinator.onLoad = { _ in loaded += 1 }
+        coordinator.onText = { texted += 1 }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        window.isHidden = false
+        window.addSubview(webView)
+        webView.frame = window.bounds
+        defer { window.isHidden = true }
+        coordinator.render(html: #"<p id="p">Hello</p>"#, allowRemoteContent: false, in: webView)
+        for expected in [1, 2, 3] {
+            if expected > 1 {
+                uptime += coordinator.crashWindow + 1
+                webView.perform(NSSelectorFromString("_killWebContentProcess"))
+            }
+            try await waitUntil {
+                _ = try? await webView.evaluateJavaScript("0")
+                return loaded == expected
+            }
+            #expect(loaded == expected)
+        }
+        #expect(try await flag(webView, "document.getElementById('p') !== null"))
+        #expect(texted == 0)
+    }
+
     @Test("Drags stay off after the page's process is relaunched, and the page comes back")
     func dragsAfterRelaunch() async throws {
         let coordinator = EmailHTMLView.Coordinator()

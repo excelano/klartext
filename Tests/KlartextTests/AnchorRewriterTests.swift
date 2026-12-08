@@ -296,6 +296,129 @@ struct AnchorRewriterTests {
         }
     }
 
+    @Test("A marked link keeps normal spacing, its baseline and a plain decoration in its own colour")
+    func markedLinkResets() throws {
+        let document = try rewritten(#"<a href="https://evil.example/a" style="letter-spacing:-20px">Click <b>here</b></a>"#) { _ in .mark(after: " (evil.example)") }
+        for element in try document.select("a, a b").array() {
+            let style = try declarations(element)
+            for declaration in [
+                "letter-spacing:normal", "word-spacing:normal", "vertical-align:baseline", "text-decoration-thickness:auto",
+                "text-underline-offset:auto", "text-decoration-color:currentcolor",
+            ] {
+                #expect(style.contains(declaration + "!important"), "\(element.tagName()) \(declaration)")
+            }
+        }
+        let host = try declarations(try #require(try role(document, "host").first))
+        #expect(host.contains("text-decoration:none!important"))
+    }
+
+    private let addressResets = [
+        "display:inline", "visibility:visible", "opacity:1", "position:static", "float:none", "font-size:max(15px,1em)",
+        "font-family:sans-serif", "letter-spacing:normal", "word-spacing:normal", "vertical-align:baseline", "margin:0",
+        "padding:0", "text-indent:0", "transform:none", "zoom:1", "filter:none", "clip-path:none", "mask:none",
+        "text-decoration:none", "line-height:normal", "overflow:visible",
+    ]
+
+    private let holderResets = [
+        "display:inline", "visibility:visible", "opacity:1", "position:static", "float:none", "overflow:visible",
+        "zoom:1", "transform:none", "translate:none", "scale:none", "rotate:none", "clip-path:none", "filter:none",
+        "mask:none", "mix-blend-mode:normal", "text-decoration:none", "line-height:normal", "font-size:max(15px,1em)",
+        "letter-spacing:normal", "word-spacing:normal", "vertical-align:baseline", "margin:0", "padding:0", "outline:none",
+    ]
+
+    @Test("A link shown as its address holds one address span, which keeps its size and place whatever the sender sets")
+    func addressSpan() throws {
+        let document = try rewritten(
+            #"<p><a href="https://evil.example/a" style="font-size:2px;opacity:0;letter-spacing:-5px">Click <b><i>here</i></b></a></p>"#
+        ) { _ in .replaceText("evil.example/a", marked: true) }
+        let link = try #require(try document.select("a").first())
+        let spans = try role(document, "address")
+        #expect(spans.count == 1)
+        let span = try #require(spans.first)
+        #expect(link.getChildNodes().count == 1)
+        #expect(span.parent() === link)
+        #expect(try span.text() == "evil.example/a")
+        #expect(try link.attr(Klartext.holderAttribute) == "address")
+        let written = try declarations(span)
+        for declaration in addressResets + ["-webkit-text-fill-color:#C62828", "color:#C62828", "font-weight:bold"] {
+            #expect(written.contains(declaration + "!important"), "\(declaration)")
+        }
+        let holder = try declarations(link)
+        for declaration in holderResets {
+            #expect(holder.contains(declaration + "!important"), "\(declaration)")
+        }
+        #expect(try isMarked(link))
+    }
+
+    @Test("An approved link shown as its address is pinned the same way but keeps the sender's colour")
+    func approvedAddressSpan() throws {
+        let document = try rewritten(#"<a href="https://good.example/a" style="color:#00f;opacity:0">Home</a>"#) { _ in .replaceText("good.example/a") }
+        let link = try #require(try document.select("a").first())
+        let span = try #require(try role(document, "address").first)
+        let written = try declarations(span)
+        for declaration in addressResets + ["-webkit-text-fill-color:currentcolor"] {
+            #expect(written.contains(declaration + "!important"), "\(declaration)")
+        }
+        #expect(!written.contains("color:#C62828"))
+        #expect(!written.contains("font-weight"))
+        let holder = try declarations(link)
+        #expect(holder.hasPrefix("color:#00f;opacity:0;"))
+        for declaration in holderResets {
+            #expect(holder.contains(declaration + "!important"), "\(declaration)")
+        }
+        #expect(try !isMarked(link))
+        #expect(!link.hasAttr(mark))
+    }
+
+    @Test("A sender style left open on a link shown as its address is dropped, not left to swallow the resets")
+    func openStyleOnAddressedLink() throws {
+        for style in ["display:none;x:(", "display:none;/*", "display:none;x:'"] {
+            for marked in [true, false] {
+                let attribute = style.replacingOccurrences(of: "'", with: "&#39;")
+                let document = try rewritten(#"<a href="https://evil.example/a" style="\#(attribute)">Click</a>"#) { _ in
+                    .replaceText("evil.example/a", marked: marked)
+                }
+                let holder = try declarations(try #require(try document.select("a").first()))
+                #expect(!holder.contains("display:none"), "\(style) \(marked)")
+                #expect(holder.contains("display:inline!important"), "\(style) \(marked)")
+            }
+        }
+    }
+
+    @Test("An address in a drawing or a formula is written in an element the parser keeps there")
+    func addressInDrawing() throws {
+        let document = try rewritten(#"""
+        <svg><text y="20"><a href="https://evil.example/s"><tspan>svg</tspan></a></text></svg>
+        <math><a href="https://evil.example/m"><mi>m</mi></a></math>
+        """#) { facts in .replaceText(facts.index == 0 ? "evil.example/s" : "evil.example/m", marked: true) }
+        let written = try role(document, "address")
+        #expect(written.map { $0.tagName() } == ["tspan", "mtext"])
+        #expect(try written.map { try $0.text() } == ["evil.example/s", "evil.example/m"])
+        #expect(try document.select("span").isEmpty())
+    }
+
+    @Test("A page with only approved links shown as their addresses gets the sheet that stops their generated content")
+    func addressSheet() throws {
+        let document = try rewritten(#"<a href="https://good.example/a">Home</a>"#) { _ in .replaceText("good.example/a") }
+        let css = try #require(try document.select("style").array().first { $0.data().hasPrefix("@layer klartext-\(Klartext.markToken) {") }).data()
+        let holder = Klartext.holderAttribute
+        for selector in ["[\(holder)]::before", "[\(holder)]::after", "[\(mark)=address]::before", "[\(mark)=address]::after"] {
+            #expect(css.contains(selector), "\(selector)")
+        }
+    }
+
+    @Test("A sender cannot write an address span or a holder mark")
+    func forgedAddressStripped() throws {
+        let holder = Klartext.holderAttribute
+        let document = try rewritten(
+            #"<p><a href="https://evil.example/a" \#(holder)="address"><span id="own" \#(mark)="address">paypal.com</span></a></p>"#
+        ) { _ in .leave }
+        let link = try #require(try document.select("a").first())
+        #expect(!link.hasAttr(holder))
+        #expect(try role(document, "address").isEmpty)
+        #expect(try document.select("style").array().allSatisfy { !$0.data().hasPrefix("@layer klartext-\(Klartext.markToken) {") })
+    }
+
     @Test("A link cannot clip its own text, and a fill colour cannot repaint it")
     func noClip() throws {
         let document = try rewritten(

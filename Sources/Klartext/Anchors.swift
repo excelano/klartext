@@ -80,6 +80,8 @@ extension Klartext {
     package static var markAttribute: String { "data-klartext-" + markToken }
 
     package static var judgedTextAttribute: String { markAttribute + "-text" }
+
+    package static var holderAttribute: String { markAttribute + "-holder" }
 }
 
 extension Klartext {

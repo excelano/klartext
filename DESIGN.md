@@ -217,7 +217,7 @@ public enum AnchorRewrite: Sendable, Equatable {
     case leave
     case mark(after: String?)                      // marked, then `after` in the same style
     case lock                                      // marked, with a badge over its first image
-    case replaceText(String, marked: Bool = false) // shows `text` in place of its content
+    case replaceText(String, marked: Bool = false) // shows `text` in place of its content, pinned like the host
 }
 
 public struct AnchorMarkStyle: Sendable, Equatable {
@@ -265,8 +265,9 @@ returned re-serialized by SwiftSoup.
 A marked link and every element inside it get the mark colour as `color`, `-webkit-text-fill-color`
 and `fill`, bold weight, and resets for what would repaint, hide or add to its text
 (`-webkit-text-stroke`, `text-shadow`, `filter`, `mix-blend-mode`, `-webkit-text-security`,
-`font-size-adjust`, `list-style`, `content`); the link itself gets `overflow: visible` and
-`text-overflow: clip`. All are inline `!important` declarations appended to the element's own
+`font-size-adjust`, `list-style`, `content`), move it off its line or cover it (`vertical-align`,
+`letter-spacing`, `word-spacing`, `outline`), and a decoration of another colour, thickness or offset
+than the text's own; the link itself gets `overflow: visible` and `text-overflow: clip`. All are inline `!important` declarations appended to the element's own
 `style`. Before anything is appended, the sender's `style` is read by a CSS Syntax Level 3
 tokenizer, over Unicode scalars, with newlines only LF, CR and FF; if it ends inside a string,
 comment, url, function or block, or on an escape, it would swallow what follows, so it is dropped
@@ -275,12 +276,24 @@ holds for the `anchor-name` and `anchor-scope` on a locked image and the `anchor
 ancestors. The text after a link is a `<span>` placed right after it, or after the outermost
 `<svg>` or `<math>` for a link inside a drawing or a formula, styled the same way and pinned to
 stay inline, visible, unmoved, left to right, unbroken and at least `afterMinimumSize` pixels, with
-no background of its own. Inline declarations cannot reach pseudo-elements, so a marked page also
+no background, border, outline or decoration of its own.
+
+A `replaceText` link holds one element in place of everything it held, marked as an address and
+holding the text: a `<span>`, or a `<tspan>` in a drawing and an `<mtext>` in a formula, where an
+HTML element would end the drawing or formula when WebKit parses the page. That element is pinned
+as the host after a link is, but keeps the link's colour and weight unless the link is marked,
+with a fill of the current colour. The link around it, marked or approved, gets a mark of its own
+and inline declarations that stop it hiding, moving, zooming, transforming, filtering, clipping,
+masking, blending, decorating, outlining, spacing or shrinking what it holds: it stays inline,
+static, unfloated and unclipped, with no margin, padding or border, a normal line height and a
+size of at least `afterMinimumSize` pixels. WebKit draws every one of these properties, and a
+decoration on the link would reach the text inside it, so the link's own is removed. Inline declarations cannot reach pseudo-elements, so a marked page also
 gets a stylesheet, first in `<head>`, whose rules sit in a cascade layer named with the process's
 random token: a layer declared first wins over every other `!important` rule a sender writes,
 layered or not, whatever its specificity. It gives first letters, first lines and placeholders the
 mark colour, removes generated content and list markers from the marks, and sets `anchor-scope:
-none` everywhere.
+none` everywhere. A page with an address and no marked link gets the sheet too, which removes
+generated content from the address and the link around it.
 
 These declarations hold on the marks themselves. An element around a link can still filter,
 scale, transform, clip, cover or fade it, or give it a background of the mark colour, and no
@@ -603,7 +616,9 @@ page and its Open Link goes to Safari without the app seeing it. Nothing can be 
 page: on iPad a dragged link or image would reach Safari or another app the same way, so the web
 view's drag interaction is switched off whenever it joins a window, when a navigation commits,
 after each load, and when the page's process is relaunched. A page whose process dies is loaded
-again once; if it dies again the message is shown as text, and after that nothing is loaded. With
+again once; if it dies again within a minute the message is shown as text, and after that nothing
+is loaded, while a death more than a minute after the last counts as the first. The minute is
+measured in system uptime, which a change to the date and time cannot move. With
 text selection on, a long press or a pointer's secondary click on a link selects its text and shows
 the system's text menu (Copy, Look Up, Translate and Search Web, which sends the selected text to
 Safari's search engine), never Open or Copy Link. Share is removed from that menu, because it hands

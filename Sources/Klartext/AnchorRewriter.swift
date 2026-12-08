@@ -33,7 +33,7 @@ enum AnchorRewriter {
             let readOnly = try Element(Tag.valueOf("style"), "")
             try readOnly.appendChild(DataNode(Array(Klartext.readOnlySheet.utf8), []))
             try head.prependChild(readOnly)
-            if writer.marked {
+            if writer.wroteMarks {
                 let sheet = try Element(Tag.valueOf("style"), "")
                 try sheet.appendChild(DataNode(Array(writer.sheet.utf8), []))
                 try head.prependChild(sheet)
@@ -236,7 +236,7 @@ enum AnchorRewriter {
 private final class MarkWriter {
     private let style: AnchorMarkStyle
     private let body: Element
-    private(set) var marked = false
+    private(set) var wroteMarks = false
     private var lastAfterDrawing: [ObjectIdentifier: Element] = [:]
     private var scoped: Set<ObjectIdentifier> = []
     private let deadline: Deadline
@@ -264,8 +264,13 @@ private final class MarkWriter {
                 try lock(image, index: index)
             }
         case .replaceText(let text, let marked):
+            wroteMarks = true
+            let address = try span("address", style: addressStyle, tag: addressTag(in: anchor))
+            try address.appendChild(TextNode(text, nil))
             try anchor.empty()
-            try anchor.appendChild(TextNode(text, nil))
+            try anchor.appendChild(address)
+            try anchor.attr(Klartext.holderAttribute, "address")
+            try append(holderStyle, to: anchor)
             if marked {
                 try markLink(anchor)
             }
@@ -282,8 +287,18 @@ private final class MarkWriter {
         lastAfterDrawing[key] = host
     }
 
+    /// An HTML element in a drawing or a formula would end it when WebKit parses the
+    /// page, so an address there is written in the element that language keeps.
+    private func addressTag(in anchor: Element) -> String {
+        switch anchor.parents().first(where: { ["svg", "math"].contains($0.tagName()) })?.tagName() {
+        case "svg": "tspan"
+        case "math": "mtext"
+        default: "span"
+        }
+    }
+
     private func markLink(_ anchor: Element) throws {
-        marked = true
+        wroteMarks = true
         try anchor.attr(Klartext.markAttribute, "link")
         for element in try anchor.getAllElements().array() {
             try deadline.check()
@@ -330,8 +345,8 @@ private final class MarkWriter {
         try body.appendChild(badge)
     }
 
-    private func span(_ role: String, style: String) throws -> Element {
-        try Element(Tag.valueOf("span"), "")
+    private func span(_ role: String, style: String, tag: String = "span") throws -> Element {
+        try Element(Tag.valueOf(tag), "")
             .attr(Klartext.markAttribute, role)
             .attr("style", style)
     }
@@ -347,37 +362,67 @@ private final class MarkWriter {
         "position: static", "max-width: none", "max-height: none", "min-width: 0", "min-height: 0",
     ]
 
-    private var painting: [String] {
-        [
-            "color: \(color)", "-webkit-text-fill-color: \(color)", "font-weight: bold", "fill: \(color)",
-            "-webkit-text-stroke: 0", "text-shadow: none", "filter: none", "mix-blend-mode: normal",
-            "-webkit-text-security: none", "font-size-adjust: none", "list-style: none", "content: normal",
+    private var colouring: [String] {
+        ["color: \(color)", "-webkit-text-fill-color: \(color)", "font-weight: bold", "fill: \(color)"]
+    }
+
+    private let unpainted = [
+        "-webkit-text-stroke: 0", "text-shadow: none", "filter: none", "mix-blend-mode: normal",
+        "-webkit-text-security: none", "font-size-adjust: none", "list-style: none", "content: normal",
+    ]
+
+    private var minimumSize: String { "font-size: max(\(max(0, style.afterMinimumSize))px, 1em)" }
+
+    private var textStyle: String {
+        important(colouring + unpainted + [
+            "letter-spacing: normal", "word-spacing: normal", "vertical-align: baseline", "outline: none",
+            "text-decoration-thickness: auto", "text-underline-offset: auto", "text-decoration-color: currentcolor",
+        ])
+    }
+
+    /// What keeps the text Klartext writes, the host after a link and an address in
+    /// place of its text, readable where it stands.
+    private var pinned: [String] {
+        unpainted + [
+            "display: inline",
+            "visibility: visible", "opacity: 1", "position: static", "float: none", "font-style: normal",
+            minimumSize, "font-family: sans-serif",
+            "letter-spacing: normal", "word-spacing: normal", "vertical-align: baseline", "margin: 0",
+            "padding: 0", "border: 0", "outline: none", "text-indent: 0", "transform: none", "translate: none",
+            "scale: none", "rotate: none", "clip-path: none", "mask: none", "-webkit-mask-box-image: none", "zoom: 1",
+            "direction: ltr", "unicode-bidi: isolate", "text-transform: none", "writing-mode: horizontal-tb",
+            "text-orientation: mixed", "line-height: normal", "white-space: normal", "font-variant: normal",
+            "font-stretch: normal", "font-feature-settings: normal", "font-variation-settings: normal",
+            "text-emphasis: none", "-webkit-text-size-adjust: 100%", "-webkit-box-reflect: none", "background: none",
+            "text-decoration: none", "overflow: visible", "contain: none", "content-visibility: visible",
         ]
     }
 
-    private var textStyle: String {
-        important(painting)
+    private var hostStyle: String {
+        important(colouring + pinned)
     }
 
-    private var hostStyle: String {
-        important(painting + [
-            "display: inline",
-            "visibility: visible", "opacity: 1", "position: static", "float: none", "font-style: normal",
-            "font-size: max(\(max(0, style.afterMinimumSize))px, 1em)", "font-family: sans-serif",
-            "letter-spacing: normal", "word-spacing: normal", "vertical-align: baseline", "margin: 0",
-            "padding: 0", "text-indent: 0", "transform: none", "translate: none", "scale: none", "rotate: none",
-            "clip-path: none", "mask: none", "-webkit-mask-box-image: none", "zoom: 1", "direction: ltr",
-            "unicode-bidi: isolate", "text-transform: none", "writing-mode: horizontal-tb", "text-orientation: mixed",
-            "line-height: normal", "white-space: normal", "font-variant: normal", "font-stretch: normal",
-            "font-feature-settings: normal", "font-variation-settings: normal", "text-emphasis: none",
-            "-webkit-text-size-adjust: 100%", "-webkit-box-reflect: none", "background: none",
+    private var addressStyle: String {
+        important(["-webkit-text-fill-color: currentcolor"] + pinned)
+    }
+
+    /// A link holding an address, approved or not: what it could do to the address
+    /// inside it, by moving, hiding, painting over or shrinking itself.
+    private var holderStyle: String {
+        important([
+            "display: inline", "visibility: visible", "opacity: 1", "position: static", "float: none",
+            "overflow: visible", "contain: none", "content-visibility: visible", "zoom: 1", "transform: none",
+            "translate: none", "scale: none", "rotate: none", "clip-path: none", "filter: none", "mask: none",
+            "-webkit-mask-box-image: none", "mix-blend-mode: normal", "text-decoration: none", "line-height: normal",
+            minimumSize, "letter-spacing: normal", "word-spacing: normal", "vertical-align: baseline", "margin: 0",
+            "padding: 0", "border: 0", "outline: none",
         ])
     }
 
     var sheet: String {
         let mark = Klartext.markAttribute
         let text = ["[\(mark)=link]", "[\(mark)=link] *", "[\(mark)=host]"]
-        let generated = text + ["[\(mark)=lock]", "[\(mark)=lock] *"]
+        let generated = text + ["[\(mark)=lock]", "[\(mark)=lock] *", "[\(Klartext.holderAttribute)]", "[\(mark)=address]"]
         let letters = text.flatMap { ["\($0)::first-letter", "\($0)::first-line"] }.joined(separator: ", ")
         let content = generated.flatMap { ["\($0)::before", "\($0)::after"] }.joined(separator: ", ")
         let markers = text.map { "\($0)::marker" }.joined(separator: ", ")

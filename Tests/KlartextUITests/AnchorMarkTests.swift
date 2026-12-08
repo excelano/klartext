@@ -159,6 +159,138 @@ struct AnchorMarkTests {
         #expect(try await string(large, "return getComputedStyle(document.querySelector('[\(mark)=host]')).fontSize") == "30px")
     }
 
+    private let address = { (_: AnchorFacts) in AnchorRewrite.replaceText("evil.example/path", marked: true) }
+
+    private func box(_ page: Page) async throws -> (left: Double, top: Double, width: Double, height: Double) {
+        let rect = "document.querySelector('[\(mark)=address]').getBoundingClientRect()"
+        return (
+            try await number(page, "return \(rect).left"), try await number(page, "return \(rect).top"),
+            try await number(page, "return \(rect).width"), try await number(page, "return \(rect).height")
+        )
+    }
+
+    @Test("An address written in a link keeps its size, on screen and opaque, whatever the link or its parent sets")
+    func addressSize() async throws {
+        for body in [
+            #"<p><a href="https://evil.example/path" style="font-size:2px;opacity:0">Click</a></p>"#,
+            #"<p style="font-size:0"><a href="https://evil.example/path" style="font-size:2px;opacity:0">Click</a></p>"#,
+        ] {
+            let page = try await marked(body, address)
+            let shown = try await box(page)
+            #expect(shown.height >= 15 && shown.width > 60, "\(body): \(shown)")
+            #expect(shown.left >= 0 && shown.top >= 0 && shown.left + shown.width <= 400, "\(body): \(shown)")
+            #expect(try await string(page, "return getComputedStyle(document.querySelector('[\(mark)=address]')).opacity") == "1")
+            #expect(try await string(page, "return getComputedStyle(document.querySelector('a')).opacity") == "1")
+        }
+    }
+
+    @Test("An address replaces everything the link held")
+    func addressReplacesChildren() async throws {
+        let page = try await marked(#"<p><a href="https://x.example/p"><b><i>t</i></b></a></p>"#) { _ in .replaceText("x.example/p", marked: true) }
+        #expect(try await number(page, "return document.querySelector('a').childNodes.length") == 1)
+        #expect(try await string(page, "return document.querySelector('a').firstChild.getAttribute('\(mark)')") == "address")
+        #expect(try await string(page, "return document.querySelector('a').innerText") == "x.example/p")
+    }
+
+    @Test("An address in a drawing or a formula is drawn at its size")
+    func addressInDrawing() async throws {
+        let page = try await marked(#"""
+        <svg width="300" height="40"><text y="30" font-size="2"><a href="https://evil.example/s"><tspan>svg</tspan></a></text></svg>
+        <math style="font-size:2px"><a href="https://evil.example/m"><mi>m</mi></a></math>
+        """#) { facts in .replaceText(facts.index == 0 ? "evil.example/s" : "evil.example/m", marked: true) }
+        for index in [0, 1] {
+            let height = try await number(page, "return document.querySelectorAll('[\(mark)=address]')[\(index)].getBoundingClientRect().height")
+            #expect(height >= 15, "\(index): \(height)")
+        }
+    }
+
+    private func linkPage(style: String = "", sheet: String = "") -> String {
+        #"<style>a:link, a { \#(style) } \#(sheet)</style><p><a href="https://evil.example/path" style="\#(style.replacingOccurrences(of: "'", with: "&#39;"))">Click</a></p>"#
+    }
+
+    private let stylesBothModes = [
+        "text-decoration:line-through 50px white",
+        "text-decoration:underline white;text-decoration-thickness:50px;text-underline-offset:-30px",
+        "vertical-align:3000px",
+        "display:inline-block;vertical-align:-3000px",
+        "vertical-align:-3000px",
+        "letter-spacing:-20px;word-spacing:-20px",
+        "outline:60px solid white;outline-offset:-30px",
+    ]
+
+    private func expectRedKept(_ body: String, baseline: Int, _ what: String, _ decide: (AnchorFacts) -> AnchorRewrite) async throws {
+        let count = try await red(try await marked(body, decide))
+        #expect(Double(count) >= Double(baseline) * 0.8 && Double(count) <= Double(baseline) * 1.25, "\(what): \(count) of \(baseline)")
+    }
+
+    @Test("A link's own style or a sender sheet cannot draw the address written in it out of sight")
+    func addressOutOfSight() async throws {
+        let baseline = try await red(try await marked(linkPage(), address))
+        #expect(baseline > 200)
+        for style in stylesBothModes + [
+            "display:none;x:(", "display:none;/*", "display:none;x:'",
+            "position:absolute;left:5000px;top:5000px", "position:fixed;left:-5000px", "position:relative;left:-5000px",
+            "zoom:0.01", "-webkit-text-fill-color:transparent", "opacity:0", "visibility:hidden", "font-size:0;line-height:0",
+            "mix-blend-mode:screen", "transform:scale(0)", "filter:opacity(0)", "clip-path:inset(100%)",
+            "-webkit-mask-image:linear-gradient(transparent,transparent)", "content-visibility:hidden",
+            "margin-left:-5000px", "padding-left:5000px", "border-left:5000px solid white",
+        ] {
+            try await expectRedKept(linkPage(style: style), baseline: baseline, style, address)
+        }
+        for sheet in [
+            "a span { float:left; width:0; overflow:hidden }",
+            "a span { float:left; height:0; overflow:hidden }",
+            "a span { text-decoration:line-through 50px white }",
+            "a span { line-height:0; max-height:0; overflow:hidden }",
+            "a span { opacity:0 !important; font-size:0 !important; outline:60px solid white !important; outline-offset:-30px !important }",
+            "p { display:flex } a { width:0; height:0; overflow:hidden; contain:strict }",
+            "a::before { content:''; position:absolute; width:900px; height:90px; background:#fff }",
+            "a::after { content:''; position:absolute; width:900px; height:90px; background:#fff }",
+            "a span::before { content:''; position:absolute; width:900px; height:90px; background:#fff }",
+            "@layer sender { a::before { content:'' !important; position:absolute; width:900px; height:90px; background:#fff } }",
+        ] {
+            try await expectRedKept(linkPage(sheet: sheet), baseline: baseline, sheet, address)
+        }
+    }
+
+    @Test("A sender's box cannot cover an approved link's address")
+    func approvedAddressCovered() async throws {
+        let page = { (sheet: String) in
+            #"<style>\#(sheet)</style><p><a href="https://evil.example/path" style="color:#C62828">Click</a></p>"#
+        }
+        let approved = { (_: AnchorFacts) in AnchorRewrite.replaceText("evil.example/path") }
+        let baseline = try await red(try await marked(page(""), approved))
+        #expect(baseline > 100)
+        for sheet in [
+            "a::before { content:''; position:absolute; width:900px; height:90px; background:#fff }",
+            "a::after { content:''; position:absolute; width:900px; height:90px; background:#fff }",
+            "a { opacity:0 !important; position:absolute !important; left:-5000px !important; text-decoration:line-through 50px white !important }",
+        ] {
+            try await expectRedKept(page(sheet), baseline: baseline, sheet, approved)
+        }
+    }
+
+    @Test("A link's own style or a sender sheet cannot draw a marked link or its host out of sight")
+    func markedOutOfSight() async throws {
+        let marking = { (_: AnchorFacts) in AnchorRewrite.mark(after: " (evil.example)") }
+        let baseline = try await red(try await marked(linkPage(), marking))
+        #expect(baseline > 200)
+        for style in stylesBothModes {
+            try await expectRedKept(linkPage(style: style), baseline: baseline, style, marking)
+        }
+        for sheet in [
+            "a + span { float:left; width:0; overflow:hidden }",
+            "a + span { float:left; height:0; overflow:hidden }",
+            "a + span { text-decoration:line-through 50px white }",
+            "a + span { line-height:0; max-height:0; overflow:hidden }",
+            "p { display:flex } a + span { width:0; height:0; overflow:hidden; contain:strict }",
+            "a + span { outline:60px solid white; outline-offset:-30px; border-left:5000px solid white }",
+            "a::before { content:''; position:absolute; width:900px; height:90px; background:#fff }",
+        ] {
+            try await expectRedKept(linkPage(sheet: sheet), baseline: baseline, sheet, marking)
+        }
+    }
+
     @Test("A link cannot clip its own text")
     func noClip() async throws {
         let page = try await marked(#"<p><a id="link" href="https://paypal.com.evil.example/" style="display:inline-block;width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">paypal.com.evil.example</a></p>"#) { _ in .mark(after: nil) }
