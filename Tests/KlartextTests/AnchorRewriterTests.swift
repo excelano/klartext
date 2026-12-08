@@ -251,7 +251,8 @@ struct AnchorRewriterTests {
             #"@f\6f nt-face { src: local("a") }"#, #"@import url("data:text/css,p{}");"#, "@import 'x.css' screen;",
             #"@import url(data:text/css,p{}) supports(display: block);"#, "@font-@import x;face { src: local(a) }",
             "@font-face { src: local(a) ", "p { color: red; @font-face { src: local(a) } }",
-            "@font-face ( { } ) { src: local(a) }",
+            "@font-face ( { } ) { src: local(a) }", "@\\66@import x;ont-face { src: local(a) }",
+            #"@font-palette-values --p { font-family: "-webkit-sans-serif"; override-colors: 0 red }"#,
         ]
         for sheet in sheets {
             let document = try rewritten("<style>\(sheet) b { color: blue }</style><p>x</p>") { _ in .leave }
@@ -259,6 +260,8 @@ struct AnchorRewriterTests {
             #expect(!css.lowercased().contains("@font-face"), "\(sheet): \(css)")
             #expect(!css.lowercased().contains("@f\\"), "\(sheet): \(css)")
             #expect(!css.contains("@import"), "\(sheet): \(css)")
+            #expect(!css.lowercased().contains("@font-palette"), "\(sheet): \(css)")
+            #expect(!css.contains("ont-face {"), "\(sheet): \(css)")
             if !sheet.hasPrefix("@font-face { src: local(a) ") || sheet.hasSuffix("}") {
                 #expect(css.contains("b { color: blue }"), "\(sheet): \(css)")
             }
@@ -267,6 +270,21 @@ struct AnchorRewriterTests {
         #expect(try quoted.select("style").array().map { $0.data() }.joined().contains(#"content: "@font-face""#))
         let drawing = try rewritten(#"<svg><style>&#64;font-face { src: local(a) }</style></svg><svg><style>text { fill: red }</style></svg>"#) { _ in .leave }
         #expect(try drawing.select("svg style").array().map { $0.data() } == ["text { fill: red }"])
+    }
+
+    @Test("SVG's font elements are removed, and HTML's font element is kept")
+    func svgFontsRemoved() throws {
+        let document = try rewritten(#"""
+        <svg><font horiz-adv-x="500"><font-face font-family="-webkit-sans-serif"/><glyph unicode="e"/><missing-glyph/><hkern/><vkern/></font>
+        <font-face><font-face-src><font-face-name name="ZapfDingbatsITC"/><font-face-uri/><font-face-format/></font-face-src></font-face>
+        <text><altGlyph>a</altGlyph></text><altGlyphDef><glyphRef/></altGlyphDef></svg>
+        <p><font face="Arial" id="html">kept</font><font-face id="loose"></font-face></p>
+        """#) { _ in .leave }
+        for name in ["svg font", "font-face", "font-face-src", "font-face-name", "font-face-uri", "font-face-format", "glyph",
+                     "missing-glyph", "hkern", "vkern", "altglyph", "altglyphdef", "glyphref"] {
+            #expect(try document.select(name).isEmpty(), "\(name)")
+        }
+        #expect(try document.getElementById("html")?.text() == "kept")
     }
 
     @Test("Every rewritten page holds the read-only sheet in its real head, even with no link and a comment before it")
@@ -347,7 +365,7 @@ struct AnchorRewriterTests {
         "font-family:sans-serif", "letter-spacing:normal", "word-spacing:normal", "vertical-align:baseline", "margin:0",
         "padding:0", "text-indent:0", "transform:none", "zoom:1", "filter:none", "clip-path:none", "mask:none",
         "text-decoration:none", "line-height:normal", "overflow:visible", "width:auto", "height:auto", "max-width:none",
-        "max-height:none", "min-width:0", "min-height:0", "z-index:auto", "order:0", "grid-area:auto", "flex:none",
+        "max-height:none", "min-width:0", "min-height:0", "z-index:auto", "order:0", "grid-area:auto", "flex:none", "font-palette:normal",
     ]
 
     private let holderResets = [

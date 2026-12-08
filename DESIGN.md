@@ -257,16 +257,23 @@ after the rewrite; the page's drawings show their first frame. It also removes w
 read the page differently from SwiftSoup: `usemap` on images, `shadowrootmode` on templates, and any
 raw text element (`style`, `script`, `xmp`, `iframe`, `noembed`, `noframes`, `plaintext`) inside SVG
 or MathML whose text holds a `<`, which WebKit would read as markup. A `plaintext` element becomes a
-`pre`, so it cannot turn the rest of the page into text. Every `@font-face` and `@import` rule is
-removed from every `<style>`, at any depth inside other rules, by the same tokenizer that reads
-inline styles, read again after each removal until none is left; a `<style>` inside SVG or MathML
-that holds a `&` is removed whole, since WebKit decodes character references there and the tokenizer
-would not. A face the sender named after a family the marks use, such as `-webkit-sans-serif`, the
-name WebKit gives `sans-serif`, would otherwise draw the address and host in glyphs of the sender's
-choosing, from `local()` or a `data:` file, and an import could bring such a face in. Designed mail
-therefore loses its embedded web fonts on a rewritten page and is drawn in the system's. The facts
-are then gathered for every `<a href>`, in HTML, SVG or MathML, before anything changes, `decide` is
-asked once per link in document order, and the page is returned re-serialized by SwiftSoup.
+`pre`, so it cannot turn the rest of the page into text. Every `@font-face`, `@font-palette-values`
+and `@import` rule is removed from every `<style>`, at any depth inside other rules, by the same
+tokenizer that reads inline styles, read again after each removal until none is left; a `<style>`
+anywhere under an `<svg>` or `<math>` that holds a `&` is removed whole, since WebKit decodes
+character references in foreign content and the tokenizer would not, which also removes such sheets
+under an integration point such as `<foreignObject>` or `<mtext>`, where WebKit would read them as
+HTML: more than needed, and safe. SVG's font elements are removed as well (`font-face`,
+`font-face-src`, `font-face-name`, `font-face-uri`, `font-face-format`, `glyph`, `missing-glyph`,
+`hkern`, `vkern`, `altGlyph`, `altGlyphDef`, `glyphRef` anywhere, and `font` under an `<svg>` or
+`<math>`, so HTML's `<font>` stays), since WebKit registers an SVG `<font-face>` as a font face,
+with glyphs drawn inline that no policy can block. A face the sender named after a family the marks
+use, such as `-webkit-sans-serif`, the name WebKit gives `sans-serif`, would otherwise draw the
+address and host in glyphs of the sender's choosing, from `local()`, a `data:` file or an SVG font,
+and an import could bring such a face in. Designed mail therefore loses its embedded web fonts on a
+rewritten page and is drawn in the system's. The facts are then gathered for every `<a href>`, in
+HTML, SVG or MathML, before anything changes, `decide` is asked once per link in document order, and
+the page is returned re-serialized by SwiftSoup.
 
 A marked link and every element inside it get the mark colour as `color`, `-webkit-text-fill-color`
 and `fill`, bold weight, and resets for what would repaint, hide or add to its text

@@ -174,24 +174,42 @@ enum AnchorRewriter {
         }
     }
 
-    /// Removes every `@font-face` and `@import` from the page's style sheets. A face
-    /// the sender names after a family the marks use, `-webkit-sans-serif` for
-    /// `sans-serif`, would draw their text in glyphs of its choosing, and an import
-    /// could bring one in. A sheet in a drawing that holds a character reference is
-    /// removed, since WebKit decodes it there and this reading would not.
+    /// Removes SVG's font elements, and every `@font-face`, `@font-palette-values`
+    /// and `@import` from the page's style sheets. A face the sender names after a
+    /// family the marks use, `-webkit-sans-serif` for `sans-serif`, would draw their
+    /// text in glyphs of its choosing, and an import could bring one in. A sheet in a
+    /// drawing that holds a character reference is removed, since WebKit decodes it
+    /// there and this reading would not.
     private static func withoutFonts(_ document: Document, deadline: Deadline) throws {
+        for element in try document.getAllElements().array() {
+            try deadline.check()
+            let name = element.tagName().lowercased()
+            if svgFontParts.contains(name) || (name == "font" && isInDrawing(element)) {
+                try element.remove()
+            }
+        }
         for sheet in try document.select("style").array() {
             try deadline.check()
             let css = sheet.data()
-            if css.contains("&"), sheet.parents().array().contains(where: { ["svg", "math"].contains($0.tagName()) }) {
+            if css.contains("&"), isInDrawing(sheet) {
                 try sheet.remove()
                 continue
             }
-            let kept = try StyleAttribute.withoutAtRules(css, named: ["font-face", "import"], deadline: deadline)
+            let kept = try StyleAttribute.withoutAtRules(css, named: ["font-face", "font-palette-values", "import"], deadline: deadline)
             guard kept != css else { continue }
             try sheet.empty()
             try sheet.appendChild(DataNode(Array(kept.utf8), []))
         }
+    }
+
+    /// SVG's elements that declare a font; `font` itself is HTML's outside a drawing.
+    private static let svgFontParts: Set<String> = [
+        "font-face", "font-face-src", "font-face-name", "font-face-uri", "font-face-format", "glyph",
+        "missing-glyph", "hkern", "vkern", "altglyph", "altglyphdef", "glyphref",
+    ]
+
+    private static func isInDrawing(_ element: Element) -> Bool {
+        element.parents().array().contains { ["svg", "math"].contains($0.tagName()) }
     }
 
     /// Changes each element `query` selects, checking the deadline before each.
@@ -412,7 +430,7 @@ private final class MarkWriter {
             "scale: none", "rotate: none", "clip-path: none", "mask: none", "-webkit-mask-box-image: none", "zoom: 1",
             "direction: ltr", "unicode-bidi: isolate", "text-transform: none", "writing-mode: horizontal-tb",
             "text-orientation: mixed", "line-height: normal", "white-space: normal", "font-variant: normal",
-            "font-stretch: normal", "font-feature-settings: normal", "font-variation-settings: normal",
+            "font-stretch: normal", "font-feature-settings: normal", "font-variation-settings: normal", "font-palette: normal",
             "text-emphasis: none", "-webkit-text-size-adjust: 100%", "-webkit-box-reflect: none", "background: none",
             "text-decoration: none", "overflow: visible", "contain: none", "content-visibility: visible",
         ] + boxing
