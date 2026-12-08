@@ -276,13 +276,17 @@ struct AnchorRewriterTests {
     func strippingCannotCloseSheet() throws {
         let font = #"<svg width="0" height="0"><font-face font-family="-webkit-sans-serif"><font-face-src><font-face-name name="ZapfDingbatsITC"/></font-face-src></font-face></svg><a id="x" href="https://evil.example/">x</a>"#
         for closing in ["</style@import x;>", "</STYLE@import x;>", "</style@font-face{}>", "</sTyLe@font-palette-values --p{}>"] {
-            for page in ["<style>p{}\(closing)\(font)</style>", "<svg><style>p{}\(closing.replacingOccurrences(of: "style", with: "style", options: .caseInsensitive))\(font)</style></svg>"] {
+            // A sheet anywhere under an `<svg>` or `<math>` holds a `<` here, so `align`
+            // removes it before this check; only sheets outside a drawing reach it.
+            for page in ["<style>p{}\(closing)\(font)</style>", "<head><style>p{}\(closing)\(font)</style></head><p>x</p>"] {
                 let output = try Klartext.rewriteAnchors(in: page) { _ in .mark(after: nil) }
                 let reparsed = try SwiftSoup.parse(output)
                 #expect(try reparsed.select("font-face").isEmpty(), "\(page): \(output)")
                 #expect(try reparsed.select("a#x").isEmpty(), "\(page): \(output)")
                 let prepared = try Klartext.pageDocument(output, head: "", viewport: "", showingImages: false)
                 #expect(try SwiftSoup.parse(prepared).select("font-face").isEmpty(), "\(page): \(prepared)")
+                let alone = try Klartext.pageDocument(page, head: "", viewport: "", showingImages: false)
+                #expect(try SwiftSoup.parse(alone).select("font-face").isEmpty(), "\(page): \(alone)")
             }
         }
     }

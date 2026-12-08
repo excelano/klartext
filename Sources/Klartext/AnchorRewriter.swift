@@ -200,13 +200,23 @@ enum AnchorRewriter {
             }
             let kept = try StyleAttribute.withoutAtRules(css, named: ["font-face", "font-palette-values", "import"], deadline: deadline)
             guard kept != css else { continue }
-            if kept.lowercased().contains("</" + sheet.tagName().lowercased()) {
+            if closes(kept, sheet.tagName()) {
                 try sheet.remove()
                 continue
             }
             try sheet.empty()
             try sheet.appendChild(DataNode(Array(kept.utf8), []))
         }
+    }
+
+    /// Whether `css` holds `</` and `name`, ignoring ASCII case, as an end tag the
+    /// parser would read.
+    private static func closes(_ css: String, _ name: String) -> Bool {
+        let lowered = { (bytes: String.UTF8View) in bytes.map { (0x41...0x5A).contains($0) ? $0 + 0x20 : $0 } }
+        let text = lowered(css.utf8)
+        let end = lowered(("</" + name).utf8)
+        guard text.count >= end.count else { return false }
+        return (0...(text.count - end.count)).contains { text[$0..<($0 + end.count)].elementsEqual(end) }
     }
 
     /// SVG's elements that declare a font; `font` itself is HTML's outside a drawing.

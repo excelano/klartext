@@ -267,18 +267,19 @@ HTML: more than needed, and safe. SVG's font elements are removed as well (`font
 `font-face-src`, `font-face-name`, `font-face-uri`, `font-face-format`, `glyph`, `missing-glyph`,
 `hkern`, `vkern`, `altGlyphDef`, `altGlyphItem`, `glyphRef` anywhere, and `font` under an `<svg>` or
 `<math>`; an `altGlyph` is unwrapped, keeping its fallback text; HTML's `<font>` stays, except one
-inside a drawing, or one that either parser places inside one, which is removed with its text),
-since WebKit registers an SVG `<font-face>` as a font face, with glyphs drawn inline that no policy
-can block. A face the sender named after a family the marks use, such as `-webkit-sans-serif`, the
-name WebKit gives `sans-serif`, would otherwise draw the address and host in glyphs of the sender's
-choosing, from `local()`, a `data:` file or an SVG font, and an import could bring such a face in. A
-sheet is removed whole when removing its rules leaves text that would end it, such as
-`</style@import x;>` becoming `</style >`, which would let the markup after it through. The view's
-page preparation repeats this font removal on the page it parses again, rewritten or not, so a
-difference between the two parses cannot bring back what the rewrite removed. Designed mail
-therefore loses its embedded web fonts and is drawn in the system's. The facts are then gathered for
-every `<a href>`, in HTML, SVG or MathML, before anything changes, `decide` is asked once per link
-in document order, and the page is returned re-serialized by SwiftSoup.
+inside a drawing, or one SwiftSoup places inside one, even where WebKit would move it out, which is
+removed with its text), since WebKit registers an SVG `<font-face>` as a font face, with glyphs
+drawn inline that no policy can block. A face the sender named after a family the marks use, such as
+`-webkit-sans-serif`, the name WebKit gives `sans-serif`, would otherwise draw the address and host
+in glyphs of the sender's choosing, from `local()`, a `data:` file or an SVG font, and an import
+could bring such a face in. A sheet is removed whole when removing its rules leaves text that would
+end it, such as `</style@import x;>` becoming `</style >`, which would let the markup after it
+through. The view's page preparation removes the same fonts again from the page it parses again,
+rewritten or not, so a difference between the two parses cannot bring back the fonts the rewrite
+removed. Designed mail therefore loses its embedded web fonts and is drawn in the system's. The
+facts are then gathered for every `<a href>`, in HTML, SVG or MathML, before anything changes,
+`decide` is asked once per link in document order, and the page is returned re-serialized by
+SwiftSoup.
 
 A marked link and every element inside it get the mark colour as `color`, `-webkit-text-fill-color`
 and `fill`, bold weight, and resets for what would repaint, hide or add to its text
