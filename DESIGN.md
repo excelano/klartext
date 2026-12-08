@@ -284,15 +284,18 @@ A `replaceText` link holds one `<span>` in place of everything it held, marked a
 holding the text. A link inside a drawing or a formula is emptied instead, and its address span is
 placed after the outermost `<svg>` or `<math>` as the host would be, since an HTML element inside
 would end the drawing or formula when WebKit parses the page, and a drawing's own styles could hide
-text inside it. The address span is pinned as the host after a link is, but keeps the link's colour
-and weight unless the link is marked, with a fill of the current colour; one placed after a drawing
-for a marked link is drawn in the mark colour and weight itself. A link holding its address,
-marked or approved, gets a mark of its own and inline declarations that stop it hiding, moving,
-zooming, transforming, filtering, clipping, masking, blending, decorating, outlining, spacing or
-shrinking what it holds: it stays inline, static, unfloated and unclipped, with no margin, padding
-or border, a normal line height, a size of at least `afterMinimumSize` pixels, and the host's flex
-and grid resets. WebKit draws every one of these properties, and a decoration on the link would
-reach the text inside it, so the link's own is removed.
+text inside it. Such a link, approved or marked, has nothing left to tap, so it is no longer
+clickable and the app's link panel cannot be reached from it; the address after the drawing is
+text, not a link. The address span is pinned as the host after a link is, but keeps the link's
+colour and weight unless the link is marked, with a fill of the current colour. One placed after a
+drawing is outside its link: for a marked link it is drawn in the mark colour and weight itself,
+and for an approved link it takes the colour and weight of the text around it, not the link's. A
+link holding its address, marked or approved, gets a mark of its own and inline declarations that
+stop it hiding, moving, zooming, transforming, filtering, clipping, masking, blending, decorating,
+outlining, spacing or shrinking what it holds: it stays inline, static, unfloated and unclipped,
+with no margin, padding or border, a normal line height, a size of at least `afterMinimumSize`
+pixels, and the host's flex and grid resets. WebKit draws every one of these properties, and a
+decoration on the link would reach the text inside it, so the link's own is removed.
 
 Inline declarations cannot reach pseudo-elements, so a marked page also gets a stylesheet, first in
 `<head>`, whose rules sit in a cascade layer named with the process's random token: a layer
@@ -304,7 +307,10 @@ address and the link around it.
 
 These declarations hold on the marks themselves. An element around a link can still filter,
 scale, transform, clip, cover or fade it, or give it a background of the mark colour, and no
-declaration inside can undo that; the app's check on a tapped link stays the guarantee.
+declaration inside can undo that; the app's check on a tapped link stays the guarantee. The
+position the marks keep is likewise only what their own properties decide: a flex or grid
+container's template and auto-placement can still put a link, its host or its address where it
+chooses, as any element around a link can.
 
 A lock badge is a `<span>` at the end of `<body>`, drawn as a padlock in the badge colours, tied to
 the image by CSS anchor positioning (the image gets an inline `anchor-name`, and it and each of its

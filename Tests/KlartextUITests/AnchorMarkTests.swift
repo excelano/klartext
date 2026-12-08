@@ -293,11 +293,15 @@ struct AnchorMarkTests {
             ("p { display:flex } p::before { content:''; flex:0 0 2000px; order:1 } a + span { order:2 }", "host"),
             ("p { display:grid; grid-template-columns:repeat(1000, 1px) } a + span { grid-column:999 }", "host"),
             ("p { display:grid; grid-template-areas:'x y w z'; grid-template-columns:auto auto 2000px 10px } a + span { grid-area:z }", "host"),
+            ("p { display:grid; grid-template-rows:repeat(1000, 10px) } a { grid-row:999 }", "address"),
+            ("p { display:grid; grid-template-rows:repeat(1000, 10px) } a + span { grid-row:999 }", "host"),
         ]
         for (sheet, role) in moves {
             let page = try await marked(linkPage(sheet: sheet), role == "address" ? address : { _ in .mark(after: " (evil.example)") })
-            let left = try await number(page, "return document.querySelector('[\(mark)=\(role)]').getBoundingClientRect().left")
-            #expect(left >= 0 && left < 200, "\(sheet): \(left)")
+            let rect = "document.querySelector('[\(mark)=\(role)]').getBoundingClientRect()"
+            let left = try await number(page, "return \(rect).left")
+            let top = try await number(page, "return \(rect).top")
+            #expect(left >= 0 && left < 200 && top >= 0 && top < 200, "\(sheet): \(left), \(top)")
         }
     }
 
