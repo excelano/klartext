@@ -284,6 +284,10 @@ struct AnchorMarkTests {
         }
     }
 
+    private let closingStyles = ["</style@import x;>", "</STYLE@import x;>", "</style@font-face{}>", "<svg></style@import x;>"].map {
+        #"<style>p{}\#($0)<svg width="0" height="0"><font-face font-family="-webkit-sans-serif"><font-face-src><font-face-name name="ZapfDingbatsITC"/></font-face-src></font-face></svg></style>"#
+    }
+
     @Test("A message's own fonts cannot redraw the address or the host")
     func senderFonts() async throws {
         let marking = { (_: AnchorFacts) in AnchorRewrite.mark(after: " (evil.example)") }
@@ -306,7 +310,7 @@ struct AnchorMarkTests {
             for drawing in [
                 #"<svg width="0" height="0"><font-face font-family="-webkit-sans-serif"><font-face-src><font-face-name name="ZapfDingbatsITC"/></font-face-src></font-face></svg>"#,
                 #"<svg width="0" height="0"><font horiz-adv-x="500"><font-face font-family="-webkit-sans-serif" units-per-em="1000"/><glyph unicode="e" d="M0 0h500v700H0z"/><glyph unicode="x" d="M0 0h500v700H0z"/></font></svg>"#,
-            ] {
+            ] + closingStyles {
                 let shown = try await number(try await marked(drawing + linkPage(), decide), width)
                 #expect(abs(shown - baseline) < 0.5, "\(role) \(drawing): \(shown) against \(baseline)")
             }

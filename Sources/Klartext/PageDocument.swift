@@ -5,11 +5,11 @@
 import SwiftSoup
 
 extension Klartext {
-    /// The page a web view loads for `html`: parsed, with `head` put first in the
-    /// head the parser found and `viewport` ahead of it when the page sets none,
-    /// the remote sources of tracking pixels removed when images are shown, and
-    /// written out again, so the web view parses what this parser built. A page that
-    /// takes longer than `timeLimit` is refused.
+    /// The page a web view loads for `html`: parsed, without the fonts a rewrite
+    /// removes, with `head` put first in the head the parser found and `viewport`
+    /// ahead of it when the page sets none, the remote sources of tracking pixels
+    /// removed when images are shown, and written out again, so the web view parses
+    /// what this parser built. A page that takes longer than `timeLimit` is refused.
     package static func pageDocument(
         _ html: String,
         head: String,
@@ -24,6 +24,7 @@ extension Klartext {
             try PageTree.checkDepth(document, deadline: deadline)
             guard let documentHead = document.head() else { throw RewriteError.unreadableHTML }
             try PageTree.align(document, deadline: deadline)
+            try AnchorRewriter.withoutFonts(document, deadline: deadline)
             if showingImages {
                 try TrackingPixel.neutralize(document, deadline: deadline)
             }

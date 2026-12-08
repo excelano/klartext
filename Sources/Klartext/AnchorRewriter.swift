@@ -179,12 +179,15 @@ enum AnchorRewriter {
     /// family the marks use, `-webkit-sans-serif` for `sans-serif`, would draw their
     /// text in glyphs of its choosing, and an import could bring one in. A sheet in a
     /// drawing that holds a character reference is removed, since WebKit decodes it
-    /// there and this reading would not.
-    private static func withoutFonts(_ document: Document, deadline: Deadline) throws {
+    /// there and this reading would not, and so is a sheet whose rules, once removed,
+    /// leave text that would end the element early.
+    static func withoutFonts(_ document: Document, deadline: Deadline) throws {
         for element in try document.getAllElements().array() {
             try deadline.check()
             let name = element.tagName().lowercased()
-            if svgFontParts.contains(name) || (name == "font" && isInDrawing(element)) {
+            if name == "altglyph" {
+                try element.unwrap()
+            } else if svgFontParts.contains(name) || (name == "font" && isInDrawing(element)) {
                 try element.remove()
             }
         }
@@ -197,6 +200,10 @@ enum AnchorRewriter {
             }
             let kept = try StyleAttribute.withoutAtRules(css, named: ["font-face", "font-palette-values", "import"], deadline: deadline)
             guard kept != css else { continue }
+            if kept.lowercased().contains("</" + sheet.tagName().lowercased()) {
+                try sheet.remove()
+                continue
+            }
             try sheet.empty()
             try sheet.appendChild(DataNode(Array(kept.utf8), []))
         }
@@ -205,7 +212,7 @@ enum AnchorRewriter {
     /// SVG's elements that declare a font; `font` itself is HTML's outside a drawing.
     private static let svgFontParts: Set<String> = [
         "font-face", "font-face-src", "font-face-name", "font-face-uri", "font-face-format", "glyph",
-        "missing-glyph", "hkern", "vkern", "altglyph", "altglyphdef", "glyphref",
+        "missing-glyph", "hkern", "vkern", "altglyphdef", "altglyphitem", "glyphref",
     ]
 
     private static func isInDrawing(_ element: Element) -> Bool {

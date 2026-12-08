@@ -272,19 +272,35 @@ struct AnchorRewriterTests {
         #expect(try drawing.select("svg style").array().map { $0.data() } == ["text { fill: red }"])
     }
 
+    @Test("Removing a rule from a sheet cannot close the sheet and let the markup after it through")
+    func strippingCannotCloseSheet() throws {
+        let font = #"<svg width="0" height="0"><font-face font-family="-webkit-sans-serif"><font-face-src><font-face-name name="ZapfDingbatsITC"/></font-face-src></font-face></svg><a id="x" href="https://evil.example/">x</a>"#
+        for closing in ["</style@import x;>", "</STYLE@import x;>", "</style@font-face{}>", "</sTyLe@font-palette-values --p{}>"] {
+            for page in ["<style>p{}\(closing)\(font)</style>", "<svg><style>p{}\(closing.replacingOccurrences(of: "style", with: "style", options: .caseInsensitive))\(font)</style></svg>"] {
+                let output = try Klartext.rewriteAnchors(in: page) { _ in .mark(after: nil) }
+                let reparsed = try SwiftSoup.parse(output)
+                #expect(try reparsed.select("font-face").isEmpty(), "\(page): \(output)")
+                #expect(try reparsed.select("a#x").isEmpty(), "\(page): \(output)")
+                let prepared = try Klartext.pageDocument(output, head: "", viewport: "", showingImages: false)
+                #expect(try SwiftSoup.parse(prepared).select("font-face").isEmpty(), "\(page): \(prepared)")
+            }
+        }
+    }
+
     @Test("SVG's font elements are removed, and HTML's font element is kept")
     func svgFontsRemoved() throws {
         let document = try rewritten(#"""
         <svg><font horiz-adv-x="500"><font-face font-family="-webkit-sans-serif"/><glyph unicode="e"/><missing-glyph/><hkern/><vkern/></font>
         <font-face><font-face-src><font-face-name name="ZapfDingbatsITC"/><font-face-uri/><font-face-format/></font-face-src></font-face>
-        <text><altGlyph>a</altGlyph></text><altGlyphDef><glyphRef/></altGlyphDef></svg>
+        <text id="t"><altGlyph>a</altGlyph></text><altGlyphDef><glyphRef/><altGlyphItem/></altGlyphDef></svg>
         <p><font face="Arial" id="html">kept</font><font-face id="loose"></font-face></p>
         """#) { _ in .leave }
         for name in ["svg font", "font-face", "font-face-src", "font-face-name", "font-face-uri", "font-face-format", "glyph",
-                     "missing-glyph", "hkern", "vkern", "altglyph", "altglyphdef", "glyphref"] {
+                     "missing-glyph", "hkern", "vkern", "altglyph", "altglyphdef", "altglyphitem", "glyphref"] {
             #expect(try document.select(name).isEmpty(), "\(name)")
         }
         #expect(try document.getElementById("html")?.text() == "kept")
+        #expect(try document.getElementById("t")?.text() == "a")
     }
 
     @Test("Every rewritten page holds the read-only sheet in its real head, even with no link and a comment before it")
