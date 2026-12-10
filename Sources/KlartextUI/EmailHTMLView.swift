@@ -25,6 +25,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import WebKit
+import CryptoKit
 import os
 import Klartext
 
@@ -216,6 +217,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         private var lastImages: ImagePolicy?
         private var lastIdentity: AnyHashable?
         private var shown: Shown?
+        private var reportedTrackers: Int?
         private var keptOffset: CGPoint?
         private var tappedLink: EmailLink?
         private(set) var load = 0
@@ -239,25 +241,43 @@ public struct EmailHTMLView: UIViewRepresentable {
 
         private static let log = Logger(subsystem: "Klartext", category: "EmailHTMLView")
 
-        private struct Shown: Equatable {
+        private enum Shown: Equatable {
+            case page(PageBasis)
+            case text(String)
+        }
+
+        private struct PageBasis: Equatable {
             let page: String
-            let rules: String
+            let loadsAll: Bool
+            let hosts: [String]
             let blockRules: String?
+        }
+
+        private static func identifier(_ name: String, for rules: String) -> String {
+            name + "-" + SHA256.hash(data: Data(rules.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
         }
 
         static let maximumImageHosts = 100
 
-        static func hostRules(for sources: [String]) -> [String] {
+        static func allowedHosts(for sources: [String]) -> [String] {
             var hosts: [String] = []
-            for source in sources {
+            for source in sources where !source.unicodeScalars.contains(where: { $0 == "\\" || $0.properties.isWhitespace || $0.value < 0x20 }) {
                 guard let url = URL(string: source),
                       let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                      url.user == nil, url.password == nil,
                       let host = url.host?.lowercased(), !host.isEmpty,
                       host.allSatisfy({ ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "." || $0 == "-" }),
                       !hosts.contains(host) else { continue }
                 hosts.append(host)
             }
-            return hosts.prefix(maximumImageHosts).flatMap { host -> [String] in
+            if hosts.count > maximumImageHosts {
+                log.notice("Images from \(hosts.count - maximumImageHosts, privacy: .public) hosts past the first \(maximumImageHosts, privacy: .public) stay blocked")
+            }
+            return Array(hosts.prefix(maximumImageHosts))
+        }
+
+        static func hostRules(for hosts: [String]) -> [String] {
+            hosts.flatMap { host -> [String] in
                 let escaped = host.replacingOccurrences(of: ".", with: #"\\."#)
                 return ["/", ":[0-9]+/"].map { end in
                     #"{"trigger":{"url-filter":"^https?://\#(escaped)\#(end)","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#
@@ -344,9 +364,13 @@ public struct EmailHTMLView: UIViewRepresentable {
 
         func render(html: String, images: ImagePolicy, identity: AnyHashable? = nil, in webView: WKWebView) {
             if let allowed = images.remoteContent, lastHTML == html, lastImages?.remoteContent == allowed { return }
+            if lastHTML != html || images.remoteContent != nil {
+                terminations = 0
+            } else if terminations >= 2 {
+                return
+            }
             lastHTML = html
             lastImages = images
-            terminations = 0
 
             preparing += 1
             let ticket = preparing
@@ -363,25 +387,35 @@ public struct EmailHTMLView: UIViewRepresentable {
         /// message as text when it could not be prepared, unless a newer render took
         /// over while the rules compiled.
         private func show(_ page: PreparedPage?, html: String, images: ImagePolicy, identity: AnyHashable?, ticket: Int, in webView: WKWebView) {
+            let perImage = images.remoteContent == nil
+            guard let page else {
+                if !(perImage && shown == .text(html)) {
+                    showText(of: html, ticket: ticket, in: webView)
+                }
+                return
+            }
+            let hosts = images.loadsAll ? [] : Self.allowedHosts(for: page.loadedSources)
+            let basis = PageBasis(page: page.html, loadsAll: images.loadsAll, hosts: hosts, blockRules: images.blockRules)
+            if perImage, shown == .page(basis) {
+                report(trackers: page.trackers)
+                return
+            }
             compileBlockRules(images.blockRules) { blockList, refused in
                 guard ticket == self.preparing else { return }
-                let exemptions = refused ? [] : images.loadsAll ? [Self.remoteImagesRule] : Self.hostRules(for: page?.loadedSources ?? [])
-                let identifier = exemptions.isEmpty ? "klartext-block-remote"
-                    : images.loadsAll ? "klartext-remote-images" : "klartext-image-hosts"
+                let exemptions = refused ? [] : images.loadsAll ? [Self.remoteImagesRule] : Self.hostRules(for: hosts)
                 let rules = "[" + ([Self.blockAllRules] + exemptions).joined(separator: ",") + "]"
+                let identifier = exemptions.isEmpty ? "klartext-block-remote"
+                    : images.loadsAll ? "klartext-remote-images" : Self.identifier("klartext-image-hosts", for: rules)
                 self.compileRules(identifier, rules) { ruleList in
                     guard ticket == self.preparing else { return }
-                    guard let ruleList, let page else {
+                    guard let ruleList else {
                         self.showText(of: html, ticket: ticket, in: webView)
                         return
                     }
-                    let shown = Shown(page: page.html, rules: rules, blockRules: blockList == nil ? nil : images.blockRules)
-                    defer { self.onTrackers?(page.trackers) }
-                    if images.remoteContent == nil, shown == self.shown { return }
                     self.keptOffset = identity != nil && identity == self.lastIdentity && self.load > 0
                         ? Self.pageOffset(of: webView.scrollView) : nil
                     self.lastIdentity = identity
-                    self.shown = shown
+                    self.shown = .page(basis)
                     self.load += 1
                     let controller = webView.configuration.userContentController
                     controller.removeAllContentRuleLists()
@@ -390,8 +424,16 @@ public struct EmailHTMLView: UIViewRepresentable {
                         controller.add(blockList)
                     }
                     self.navigation = webView.loadHTMLString(page.html, baseURL: nil)
+                    self.reportedTrackers = nil
+                    self.report(trackers: page.trackers)
                 }
             }
+        }
+
+        private func report(trackers: Int) {
+            guard trackers != reportedTrackers else { return }
+            reportedTrackers = trackers
+            onTrackers?(trackers)
         }
 
         private func compileBlockRules(_ blockRules: String?, _ done: @escaping (_ list: WKContentRuleList?, _ refused: Bool) -> Void) {
@@ -399,7 +441,7 @@ public struct EmailHTMLView: UIViewRepresentable {
                 done(nil, false)
                 return
             }
-            compileRules("klartext-block-rules", blockRules) { list in
+            compileRules(Self.identifier("klartext-block-rules", for: blockRules), blockRules) { list in
                 done(list, list == nil)
             }
         }
@@ -412,11 +454,12 @@ public struct EmailHTMLView: UIViewRepresentable {
                     EmailHTMLView.textDocument(Klartext.plainText(fromHTML: html))
                 }.value
                 guard let webView, ticket == self.preparing else { return }
-                self.shown = nil
+                self.shown = .text(html)
                 self.load += 1
                 self.navigation = webView.loadHTMLString(text, baseURL: nil)
                 self.onText?()
-                self.onTrackers?(0)
+                self.reportedTrackers = nil
+                self.report(trackers: 0)
             }
         }
 

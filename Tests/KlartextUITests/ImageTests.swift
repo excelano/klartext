@@ -144,22 +144,85 @@ struct ImageTests {
         #expect(result.requested == ["/a.gif", "/bg.gif"])
     }
 
-    @Test("Image host rules escape the host and match it exactly, never a longer host or one behind a user name")
-    func hostRules() {
-        let rules = EmailHTMLView.Coordinator.hostRules(for: [
+    @Test("Image hosts are taken only from plain URLs, lowercased, deduplicated and capped")
+    func allowedHosts() {
+        let hosts = EmailHTMLView.Coordinator.allowedHosts(for: [
             "https://img.a.example/x.png", "https://IMG.A.EXAMPLE:8443/y.png", "http://b.example/z.png",
             "cid:x", "https://bad host/", "https://xn--bcher-kva.example/q.png", "https://[::1]/v.png",
+            "https://user@c.example/u.png", "https://u:p@d.example/p.png", #"https://e.example\f.example/b.png"#,
+            "https://g.example/a b.png", "https://h.example/\tx.png", "ftp://i.example/x.png",
         ])
-        #expect(rules == [
+        #expect(hosts == ["img.a.example", "b.example", "xn--bcher-kva.example"])
+        let many = (0..<500).map { "https://h\($0).example/x.png" }
+        #expect(EmailHTMLView.Coordinator.allowedHosts(for: many).count == EmailHTMLView.Coordinator.maximumImageHosts)
+    }
+
+    @Test("Image host rules escape the host and match it exactly, never a longer host or one behind a user name")
+    func hostRules() {
+        #expect(EmailHTMLView.Coordinator.hostRules(for: ["img.a.example"]) == [
             #"{"trigger":{"url-filter":"^https?://img\\.a\\.example/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#,
             #"{"trigger":{"url-filter":"^https?://img\\.a\\.example:[0-9]+/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#,
-            #"{"trigger":{"url-filter":"^https?://b\\.example/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#,
-            #"{"trigger":{"url-filter":"^https?://b\\.example:[0-9]+/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#,
-            #"{"trigger":{"url-filter":"^https?://xn--bcher-kva\\.example/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#,
-            #"{"trigger":{"url-filter":"^https?://xn--bcher-kva\\.example:[0-9]+/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#,
         ])
-        let many = (0..<500).map { "https://h\($0).example/x.png" }
-        #expect(EmailHTMLView.Coordinator.hostRules(for: many).count == 2 * EmailHTMLView.Coordinator.maximumImageHosts)
+    }
+
+    @Test("Block rules that ignore every rule before them cannot lift Klartext's blocks")
+    func blockRulesCannotLift() async throws {
+        let server = try ImageServer()
+        let port = try await server.port()
+        let html = #"<img src="http://127.0.0.1:\#(port)/a.gif"><img src="http://localhost:\#(port)/left.gif"><div style="width:50px;height:50px;background-image:url(http://localhost:\#(port)/bg.gif)"></div>"#
+        let rules = #"[{"trigger":{"url-filter":"never-matches"},"action":{"type":"block"}},{"trigger":{"url-filter":".*"},"action":{"type":"ignore-previous-rules"}}]"#
+        let images = EmailHTMLView.ImagePolicy.perImage({ image in
+            image.sources.allSatisfy { Self.host($0) == "127.0.0.1" } ? .load : .leave
+        }, loadsAll: false, blockRules: rules)
+        let result = try await loaded(html, images: images, server: server)
+        #expect(result.requested == ["/a.gif"])
+    }
+
+    @Test("Rendering again with the same inputs neither reloads, recompiles nor reports the count again")
+    func sameInputs() async throws {
+        let (webView, coordinator, seen) = view()
+        var compiled = 0
+        let compile = coordinator.compileRules
+        coordinator.compileRules = { identifier, rules, done in
+            compiled += 1
+            compile(identifier, rules, done)
+        }
+        let html = #"<p>Hi</p><img src="https://a.example/x.png"><img src="https://t.example/o.gif">"#
+        let images = EmailHTMLView.ImagePolicy.perImage({ $0.sources[0].contains("t.example") ? .tracker : .load }, loadsAll: false, blockRules: "[]")
+        coordinator.render(html: html, images: images, in: webView)
+        try await waitUntil(webView) { seen.loads == 1 }
+        let compiledFirst = compiled
+        for _ in 0..<5 {
+            coordinator.render(html: html, images: images, in: webView)
+        }
+        try await Task.sleep(for: .seconds(1.5))
+        #expect(seen.loads == 1)
+        #expect(seen.trackers == [1])
+        #expect(compiled == compiledFirst)
+    }
+
+    @Test("A per-image page whose process dies twice is shown as text, however often it is rendered again between deaths")
+    func relaunchLimit() async throws {
+        let (webView, coordinator, seen) = view()
+        let html = #"<p id="p">Hello <b>there</b></p>"#
+        let images = EmailHTMLView.ImagePolicy.perImage({ _ in .load }, loadsAll: false, blockRules: nil)
+        coordinator.render(html: html, images: images, in: webView)
+        for expected in [1, 2, 3] {
+            if expected > 1 {
+                coordinator.render(html: html, images: images, in: webView)
+                try await Task.sleep(for: .milliseconds(300))
+                webView.perform(NSSelectorFromString("_killWebContentProcess"))
+            }
+            try await waitUntil(webView) { seen.loads == expected }
+            #expect(seen.loads == expected)
+        }
+        for _ in 0..<3 {
+            coordinator.render(html: html, images: images, in: webView)
+        }
+        try await Task.sleep(for: .seconds(1.5))
+        #expect(seen.loads == 3)
+        #expect(seen.texts == 1)
+        #expect(try await webView.evaluateJavaScript("document.getElementById('p') === null && document.querySelector('pre').textContent.indexOf('Hello there') >= 0") as? Bool == true)
     }
 
     @Test("Trackers are left out and their count reaches the callback")

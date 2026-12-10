@@ -615,7 +615,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         onLink: (@MainActor (EmailLink) -> Void)? = nil,
         onLoad: (@MainActor (EmailPage) -> Void)? = nil,
         onText: (@MainActor () -> Void)? = nil,
-        onTrackers: (@MainActor (Int) -> Void)? = nil // trackers left out, after each render
+        onTrackers: (@MainActor (Int) -> Void)? = nil // trackers left out, when it loads or changes
     )
 }
 
@@ -731,8 +731,10 @@ on a fresh configuration per `makeUIView`, registered before the web view exists
 the coordinator; the call site keys the view identity on the message so SwiftUI rebuilds it on
 message change.
 
-A new `html` or a flip of `allowRemoteContent` reloads the page, and so does an `images` decision
-or `blockRules` that changes the prepared page or its rules; nothing else does. When the
+A new `html` or a flip of `allowRemoteContent` reloads the page, and so does an `images` decision,
+`loadsAll` or `blockRules` that changes the prepared page, its allowed hosts or its rules; nothing
+else does, and a render that changes none of them compiles no rules. A page shown as text after its
+process died twice stays text until `html` changes. When the
 caller passes the same non-nil `identity` as for the page before, as when an app marks a page
 again after the reader approves a site, the reload keeps the reader's place: the scroll position,
 taken in the page's CSS pixels, is restored once the new page has been fitted to width, and stops
@@ -744,10 +746,13 @@ every load of any scheme and exempts only what never leaves the device: the loca
 else: stylesheets, scripts, fonts, frames, sockets and navigations stay blocked. `allowRemoteContent`
 adds it for every remote image, and so does `images` with `loadsAll`. With `images` and `loadsAll`
 false, it is added only for the hosts of the sources the decision loaded, each host exactly as
-written in the URL (a subdomain is its own host), at most 100 of them in page order: one rule allows
-`^https?://host/` and another `^https?://host:[0-9]+/`, so a host followed by a user name, as in
-`https://host:1@other/`, never matches. Hosts are lowercased and taken only when they are letters,
-digits, dots and hyphens, with each dot escaped for WebKit's regex; any other host is not allowed. The
+written in the URL (a subdomain is its own host), at most 100 of them in page order, with the
+number past that written to the system log. One rule allows `^https?://host/` and another
+`^https?://host:[0-9]+/`, so a host followed by a user name, as in `https://host:1@other/`, never
+matches. A host is taken only from a URL with no user name, backslash, space or control character,
+lowercased, and only when it is letters, digits, dots and hyphens, with each dot escaped for
+WebKit's regex; any other host is not allowed. A rule list that varies by page is named by a hash
+of its content, so views showing different pages never share a name. The
 page also opens with a Content-Security-Policy of `font-src 'none'; style-src 'unsafe-inline'`, so
 no font file and no style sheet loads from any address, `data:` and `cid:` included, whether or not
 the page was rewritten. This is a privacy gate, not a convenience toggle: remote images are tracking
@@ -761,7 +766,7 @@ can hold commas. An image whose every source is `cid:` or `data:` never leaves t
 asked about and loads as it is. Every other image becomes an `ImageElement` handed to the decision:
 `.load` keeps it, and `.leave` and `.tracker` remove every source attribute from it, keeping the
 element so the layout does not shift; each image answered `.tracker` counts once toward the number
-`onTrackers` receives on the main actor after each render. `allowRemoteContent` is the decision
+`onTrackers` receives on the main actor when the page loads and whenever the count changes. `allowRemoteContent` is the decision
 that answers `.tracker` for a likely beacon, `.load` for every other image when true and `.leave`
 when false. A likely beacon has declared `width` and `height` whose product is at most 25 square
 pixels, or an inline `style` giving `width`, `height`, `max-width` or `max-height` of 1px or less,
@@ -820,9 +825,13 @@ never written to disk. See `Harness/README.md`.
 The gate is verified on the simulator by hosting `EmailHTMLView` over a message carrying a script,
 a remote stylesheet, a remote image and a remote frame: blocked, none of them load and the script
 does not run; with `allowRemoteContent`, the image loads and the rest stay blocked. The `cid:`
-inline image paints with remote content off. The image tests serve images from a local server and
-check which were requested: a decision that loads one host's images loads only those, follows a
-redirect on that host and blocks one to another host and a CSS background from another host, which
-loads with `loadsAll`, a tracker is
-not requested and is counted, `blockRules` stops an image the decision loads, and block rules that
-do not compile leave the page rendered with nothing requested.
+inline image paints with remote content off.
+
+The image tests serve images from a local server and check which were requested. A decision that
+loads one host's images loads only those: a redirect on that host is followed, while a redirect to
+another host and a CSS background from another host are blocked. With `loadsAll`, that CSS
+background loads. A tracker is not requested and is counted. `blockRules` stops an image the
+decision loads, cannot lift Klartext's blocks with `ignore-previous-rules`, and when they do not
+compile the page renders with nothing requested. Rendering again with the same inputs reloads
+nothing, compiles nothing and reports no count again, and a per-image page whose process dies twice
+stays text however often it is rendered again.

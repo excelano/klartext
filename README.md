@@ -10,8 +10,9 @@ libraries:
 - **KlartextUI**: iOS-only drop-in SwiftUI views that render a parsed body the
   way the sender intended: `EmailHTMLView` (a faithful WKWebView render, force
   light, remote content gated off by default, remote images loaded one by one
-  as the app decides, `cid:` inline images served on device) and `EmailTextView` (a native fold of visible text, quoted history,
-  and signature). Depends on Klartext; built on top of it.
+  as the app decides, `cid:` inline images served on device) and
+  `EmailTextView` (a native fold of visible text, quoted history, and
+  signature). Depends on Klartext; built on top of it.
 
 Both are shared by two apps with deliberately different feels, **Blick** (a
 Microsoft 365 companion) and **Zirbe** (a Messages-style email client), and are
