@@ -39,7 +39,12 @@ struct ImagesTests {
         #expect(asked.images == [ImageElement(
             tag: "picture",
             attributes: ["id": "i", "src": "https://a.example/s.jpg", "srcset": "https://a.example/s2.jpg 2x", "width": "300"],
-            sources: ["https://a.example/w.webp", "https://a.example/w2.webp", "https://a.example/big.jpg", "https://a.example/s.jpg", "https://a.example/s2.jpg"]
+            sources: ["https://a.example/w.webp", "https://a.example/w2.webp", "https://a.example/big.jpg", "https://a.example/s.jpg", "https://a.example/s2.jpg"],
+            parts: [
+                ImagePart(tag: "source", attributes: ["srcset": "https://a.example/w.webp 1x, https://a.example/w2.webp 2x", "type": "image/webp"]),
+                ImagePart(tag: "source", attributes: ["media": "(min-width:600px)", "srcset": "https://a.example/big.jpg"]),
+                ImagePart(tag: "img", attributes: ["id": "i", "src": "https://a.example/s.jpg", "srcset": "https://a.example/s2.jpg 2x", "width": "300"]),
+            ]
         )])
         #expect(!page.html.contains("a.example"))
         #expect(try element(page, "source[type]").attr("type") == "image/webp")
@@ -111,6 +116,52 @@ struct ImagesTests {
         let html = #"<picture><img src="https://a.example/1.png"></picture><img src="https://a.example/2.png">"#
         _ = try prepared(html) { asked.images.append($0); return .load }
         #expect(asked.images.map(\.tag) == ["picture", "img"])
+    }
+
+    @Test("A picture's parts are its sources and imgs in order, each with its own tag and attributes")
+    func pictureParts() throws {
+        let asked = Asked()
+        let html = #"<picture><source srcset="https://news.example/o.gif?u=123" width="1" height="1"><img src="https://news.example/hero.jpg" width="600" height="300"></picture>"#
+        _ = try prepared(html) { asked.images.append($0); return .load }
+        #expect(asked.images.map(\.parts) == [[
+            ImagePart(tag: "source", attributes: ["srcset": "https://news.example/o.gif?u=123", "width": "1", "height": "1"]),
+            ImagePart(tag: "img", attributes: ["src": "https://news.example/hero.jpg", "width": "600", "height": "300"]),
+        ]])
+        #expect(asked.images.first?.attributes == ["src": "https://news.example/hero.jpg", "width": "600", "height": "300"])
+    }
+
+    @Test("A lone img or SVG image is its own single part")
+    func singleParts() throws {
+        let asked = Asked()
+        let html = #"<img src="https://a.example/1.png" width="2"><svg><image href="https://a.example/2.png"/></svg>"#
+        _ = try prepared(html) { asked.images.append($0); return .load }
+        #expect(asked.images.map(\.parts) == [
+            [ImagePart(tag: "img", attributes: ["src": "https://a.example/1.png", "width": "2"])],
+            [ImagePart(tag: "image", attributes: ["href": "https://a.example/2.png"])],
+        ])
+    }
+
+    @Test("The remote-content switch leaves out a picture whose source is a 1-pixel image")
+    func pictureSourcePixel() throws {
+        let html = #"<picture><source srcset="https://news.example/o.gif?u=123" width="1" height="1"><img src="https://news.example/hero.jpg" width="600" height="300"></picture>"#
+        let page = try prepared(html, ImageDecision.remoteContent(allowed: true))
+        #expect(page.trackers == 1)
+        #expect(page.loadedSources.isEmpty)
+        #expect(!page.html.contains("news.example"))
+    }
+
+    @Test("Every img in a picture belongs to it: asked once with the picture, and stripped with it")
+    func pictureSecondImg() throws {
+        let asked = Asked()
+        let html = #"<picture><source srcset="https://a.example/s.webp"><img src="https://a.example/1.png"><img id="second" src="https://b.example/2.png" width="1" height="1"></picture>"#
+        let page = try prepared(html) { asked.images.append($0); return .leave }
+        #expect(asked.images.count == 1)
+        #expect(asked.images.first?.tag == "picture")
+        #expect(asked.images.first?.sources == ["https://a.example/s.webp", "https://a.example/1.png", "https://b.example/2.png"])
+        #expect(asked.images.first?.parts.map(\.tag) == ["source", "img", "img"])
+        #expect(asked.images.first?.attributes == ["src": "https://a.example/1.png"])
+        #expect(!page.html.contains("a.example") && !page.html.contains("b.example"))
+        #expect(try element(page, "#second").attr("width") == "1")
     }
 
     @Test("srcset candidates are read the way the HTML standard reads them", arguments: [

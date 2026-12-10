@@ -60,7 +60,7 @@ EmailTextView(content: content)                            // native fold
 // Decide each remote image: .load, .leave, or .tracker (left out and counted).
 EmailHTMLView(
     content: content,
-    images: { image in /* image.tag, image.attributes, image.sources */ .leave },
+    images: { image in /* image.tag, image.attributes, image.sources, image.parts */ .leave },
     loadsAll: false,                      // true when every image but trackers loads
     blockRules: trackerRules,             // optional WebKit content rules JSON
     onTrackers: { count in /* trackers left out of this page */ }
@@ -69,16 +69,17 @@ EmailHTMLView(
 
 `allowRemoteContent` loads every remote image when true and none when false,
 leaving out the images Klartext's own pixel test catches either way. With
-`images`, the app decides each `<img>`, `<picture>` (its `<source>` elements
-and fallback `<img>` as one image) and SVG `<image>` whose sources include one
-other than `cid:` or `data:`; an image it leaves or calls a tracker has every
-source removed before WebKit sees the page. With `loadsAll` true, remote image
-loads are allowed as `allowRemoteContent` allows them; with it false, only
-image loads from the hosts of the images the app loaded are allowed, so a
-redirect on the same host is followed and anything from another host, a CSS
-background included, stays blocked. `blockRules` are applied to every load,
-redirects included. Block rules that do not compile leave every remote load
-blocked.
+`images`, the app decides each `<img>`, `<picture>` (its `<source>` and
+`<img>` children as one image) and SVG `<image>` whose sources include one
+other than `cid:` or `data:`; `parts` gives the tag and attributes of each
+element the image is made of, so a picture's `<source>` can be judged by its
+own size; an image it leaves or calls a tracker has every source removed
+before WebKit sees the page. With `loadsAll` true, remote image loads are
+allowed as `allowRemoteContent` allows them; with it false, only image loads
+from the hosts of the images the app loaded are allowed, so a redirect on the
+same host is followed and anything from another host, a CSS background
+included, stays blocked. `blockRules` are applied to every load, redirects
+included. Block rules that do not compile leave every remote load blocked.
 
 ## Design
 

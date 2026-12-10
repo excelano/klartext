@@ -622,8 +622,13 @@ public struct EmailHTMLView: UIViewRepresentable {
 // One image of a page, and what the app does with it.
 public struct ImageElement: Sendable, Hashable {
     public let tag: String                  // img, picture or image
-    public let attributes: [String: String] // names lowercased; a picture's are its fallback img's
+    public let attributes: [String: String] // names lowercased; a picture's are its first img's
     public let sources: [String]            // every URL it would load, srcset candidates included
+    public let parts: [ImagePart]           // the elements it is made of, in document order
+}
+public struct ImagePart: Sendable, Hashable {
+    public let tag: String                  // img, source or image
+    public let attributes: [String: String] // names lowercased
 }
 public enum ImageDecision: Sendable, Hashable { case load, leave, tracker }
 
@@ -763,15 +768,16 @@ loading them is the consumer's explicit choice.
 
 Each image is decided on the parsed page the view serializes for its head, before WebKit sees it. An
 image is an `<img>` (`src` and every `srcset` candidate), a `<picture>` (each child `<source>`'s
-`srcset` candidates and its fallback `<img>`, asked about once), or an SVG `<image>` (`href` and
+`srcset` candidates and each child `<img>`, asked about once), or an SVG `<image>` (`href` and
 `xlink:href`). A `srcset` is read as the HTML standard reads it, so a URL runs to the next space and
 can hold commas. An image whose every source is `cid:` or `data:` never leaves the device, is not
-asked about and loads as it is. Every other image becomes an `ImageElement` handed to the decision:
-`.load` keeps it, and `.leave` and `.tracker` remove every source attribute from it, keeping the
+asked about and loads as it is. Every other image becomes an `ImageElement` handed to the decision,
+with a part for each element it is made of, so an app can judge a picture's `<source>` by its own
+size: `.load` keeps it, and `.leave` and `.tracker` remove every source attribute from it, keeping the
 element so the layout does not shift; each image answered `.tracker` counts once toward the number
 `onTrackers` receives on the main actor when the page loads and whenever the count changes.
 `allowRemoteContent` is the decision that answers `.tracker` for a likely beacon, `.load` for every
-other image when true and `.leave` when false. A likely beacon has declared `width` and `height`
+other image when true and `.leave` when false. A likely beacon has a part with declared `width` and `height`
 whose product is at most 25 square pixels, or an inline `style` giving `width`, `height`,
 `max-width` or `max-height` of 1px or less, `display:none` or `visibility:hidden`. A repeated
 address is not a signal, since newsletters repeat icons.

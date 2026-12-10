@@ -10,7 +10,7 @@ public enum ImageDecision: Sendable, Hashable {
     case tracker
 
     package static func remoteContent(allowed: Bool) -> @Sendable (ImageElement) -> ImageDecision {
-        { image in PageImages.isTrackingPixel(image.attributes) ? .tracker : allowed ? .load : .leave }
+        { image in image.parts.contains { PageImages.isTrackingPixel($0.attributes) } ? .tracker : allowed ? .load : .leave }
     }
 }
 
@@ -18,11 +18,27 @@ public struct ImageElement: Sendable, Hashable {
     public let tag: String
     public let attributes: [String: String]
     public let sources: [String]
+    public let parts: [ImagePart]
 
     public init(tag: String, attributes: [String: String], sources: [String]) {
+        self.init(tag: tag, attributes: attributes, sources: sources, parts: [ImagePart(tag: tag, attributes: attributes)])
+    }
+
+    public init(tag: String, attributes: [String: String], sources: [String], parts: [ImagePart]) {
         self.tag = tag
         self.attributes = attributes
         self.sources = sources
+        self.parts = parts
+    }
+}
+
+public struct ImagePart: Sendable, Hashable {
+    public let tag: String
+    public let attributes: [String: String]
+
+    public init(tag: String, attributes: [String: String]) {
+        self.tag = tag
+        self.attributes = attributes
     }
 }
 
@@ -45,13 +61,10 @@ enum PageImages {
         var inPicture = Set<ObjectIdentifier>()
         for picture in try document.select("picture").array() {
             try deadline.check()
-            let children = picture.children().array()
-            let parts = children.filter { $0.tagName().lowercased() == "source" }
-            let fallback = children.first { $0.tagName().lowercased() == "img" }
-            if let fallback {
-                inPicture.insert(ObjectIdentifier(fallback))
-            }
-            try judge("picture", attributes: attributes(of: fallback ?? picture), parts: parts + [fallback].compactMap { $0 }, decide, &outcome)
+            let parts = picture.children().array().filter { ["source", "img"].contains($0.tagName().lowercased()) }
+            let images = parts.filter { $0.tagName().lowercased() == "img" }
+            inPicture.formUnion(images.map(ObjectIdentifier.init))
+            try judge("picture", attributes: attributes(of: images.first ?? picture), parts: parts, decide, &outcome)
         }
         for image in try document.select("img, image").array() where !inPicture.contains(ObjectIdentifier(image)) {
             try deadline.check()
@@ -69,7 +82,8 @@ enum PageImages {
     ) throws {
         let sources = try parts.flatMap(Self.sources)
         guard sources.contains(where: { !embedded($0) }) else { return }
-        switch decide(ImageElement(tag: tag, attributes: attributes, sources: sources)) {
+        let imageParts = parts.map { ImagePart(tag: $0.tagName().lowercased(), attributes: Self.attributes(of: $0)) }
+        switch decide(ImageElement(tag: tag, attributes: attributes, sources: sources, parts: imageParts)) {
         case .load:
             outcome.loadedSources += sources.filter { !embedded($0) }
         case .leave:
