@@ -733,45 +733,48 @@ message change.
 
 A new `html` or a flip of `allowRemoteContent` reloads the page, and so does an `images` decision,
 `loadsAll` or `blockRules` that changes the prepared page, its allowed hosts or its rules; nothing
-else does, and a render that changes none of them compiles no rules. A page shown as text after its
-process died twice stays text until `html` changes. When the
-caller passes the same non-nil `identity` as for the page before, as when an app marks a page
-again after the reader approves a site, the reload keeps the reader's place: the scroll position,
-taken in the page's CSS pixels, is restored once the new page has been fitted to width, and stops
-at the new page's end if it is shorter. A different `identity`, or none, starts at the top.
+else does, and a render that changes none of them compiles no rules, including one whose page fell
+back to text because Klartext's rules did not compile. A page shown as text after its process died
+twice stays text until `html` changes. When the caller passes the same non-nil `identity` as for the
+page before, as when an app marks a page again after the reader approves a site, the reload keeps
+the reader's place: the scroll position, taken in the page's CSS pixels, is restored once the new
+page has been fitted to width, and stops at the new page's end if it is shorter. A different
+`identity`, or none, starts at the top.
 
 Nothing in a message reaches the network unless the consumer opts in. A `WKContentRuleList` blocks
 every load of any scheme and exempts only what never leaves the device: the locally loaded document
 (`about:`), `cid:` parts and `data:` bytes. One exemption can be added, remote images, and nothing
-else: stylesheets, scripts, fonts, frames, sockets and navigations stay blocked. `allowRemoteContent`
-adds it for every remote image, and so does `images` with `loadsAll`. With `images` and `loadsAll`
-false, it is added only for the hosts of the sources the decision loaded, each host exactly as
-written in the URL (a subdomain is its own host), at most 100 of them in page order, with the
-number past that written to the system log. One rule allows `^https?://host/` and another
-`^https?://host:[0-9]+/`, so a host followed by a user name, as in `https://host:1@other/`, never
-matches. A host is taken only from a URL with no user name, backslash, space or control character,
-lowercased, and only when it is letters, digits, dots and hyphens, with each dot escaped for
-WebKit's regex; any other host is not allowed. A rule list that varies by page is named by a hash
-of its content, so views showing different pages never share a name. The
-page also opens with a Content-Security-Policy of `font-src 'none'; style-src 'unsafe-inline'`, so
-no font file and no style sheet loads from any address, `data:` and `cid:` included, whether or not
-the page was rewritten. This is a privacy gate, not a convenience toggle: remote images are tracking
-pixels and a new external destination, so loading them is the consumer's explicit choice.
+else: stylesheets, scripts, fonts, frames, sockets and navigations stay blocked.
+`allowRemoteContent` adds it for every remote image, and so does `images` with `loadsAll`. With
+`images` and `loadsAll` false, it is added only for the hosts of the sources the decision loaded,
+each host exactly as written in the URL (a subdomain is its own host), at most 100 of them in page
+order, with the number past that written to the system log. One rule allows `^https?://host/` and
+another `^https?://host:[0-9]+/`, so a host followed by a user name, as in `https://host:1@other/`,
+never matches. A host is taken only from a URL with no user name, backslash, space or control
+character, lowercased, and only when it is letters, digits, dots and hyphens, with each dot escaped
+for WebKit's regex; any other host is not allowed. A rule list that varies by page is named by a
+hash of its content, so views showing different pages never share a name, and the first compile in a
+process waits while every stored list with such a name is removed, ignoring any removal that fails,
+so they do not pile up across launches. The page also opens with a Content-Security-Policy of
+`font-src 'none'; style-src 'unsafe-inline'`, so no font file and no style sheet loads from any
+address, `data:` and `cid:` included, whether or not the page was rewritten. This is a privacy gate,
+not a convenience toggle: remote images are tracking pixels and a new external destination, so
+loading them is the consumer's explicit choice.
 
-Each image is decided on the parsed page the view serializes for its head, before WebKit sees it.
-An image is an `<img>` (`src` and every `srcset` candidate), a `<picture>` (each child `<source>`'s
+Each image is decided on the parsed page the view serializes for its head, before WebKit sees it. An
+image is an `<img>` (`src` and every `srcset` candidate), a `<picture>` (each child `<source>`'s
 `srcset` candidates and its fallback `<img>`, asked about once), or an SVG `<image>` (`href` and
 `xlink:href`). A `srcset` is read as the HTML standard reads it, so a URL runs to the next space and
 can hold commas. An image whose every source is `cid:` or `data:` never leaves the device, is not
 asked about and loads as it is. Every other image becomes an `ImageElement` handed to the decision:
 `.load` keeps it, and `.leave` and `.tracker` remove every source attribute from it, keeping the
 element so the layout does not shift; each image answered `.tracker` counts once toward the number
-`onTrackers` receives on the main actor when the page loads and whenever the count changes. `allowRemoteContent` is the decision
-that answers `.tracker` for a likely beacon, `.load` for every other image when true and `.leave`
-when false. A likely beacon has declared `width` and `height` whose product is at most 25 square
-pixels, or an inline `style` giving `width`, `height`, `max-width` or `max-height` of 1px or less,
-`display:none` or `visibility:hidden`. A repeated address is not a signal, since newsletters repeat
-icons.
+`onTrackers` receives on the main actor when the page loads and whenever the count changes.
+`allowRemoteContent` is the decision that answers `.tracker` for a likely beacon, `.load` for every
+other image when true and `.leave` when false. A likely beacon has declared `width` and `height`
+whose product is at most 25 square pixels, or an inline `style` giving `width`, `height`,
+`max-width` or `max-height` of 1px or less, `display:none` or `visibility:hidden`. A repeated
+address is not a signal, since newsletters repeat icons.
 
 The decision covers elements only: an SVG `feImage`, a `<video poster>`, an `<input type=image>` and
 a CSS background load a remote image whenever its host is allowed, which with `loadsAll` false means

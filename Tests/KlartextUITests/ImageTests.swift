@@ -152,9 +152,11 @@ struct ImageTests {
             "https://user@c.example/u.png", "https://u:p@d.example/p.png", #"https://e.example\f.example/b.png"#,
             "https://g.example/a b.png", "https://h.example/\tx.png", "ftp://i.example/x.png",
         ])
-        #expect(hosts == ["img.a.example", "b.example", "xn--bcher-kva.example"])
-        let many = (0..<500).map { "https://h\($0).example/x.png" }
-        #expect(EmailHTMLView.Coordinator.allowedHosts(for: many).count == EmailHTMLView.Coordinator.maximumImageHosts)
+        #expect(hosts.hosts == ["img.a.example", "b.example", "xn--bcher-kva.example"])
+        #expect(hosts.dropped == 0)
+        let many = EmailHTMLView.Coordinator.allowedHosts(for: (0..<500).map { "https://h\($0).example/x.png" })
+        #expect(many.hosts.count == EmailHTMLView.Coordinator.maximumImageHosts)
+        #expect(many.dropped == 500 - EmailHTMLView.Coordinator.maximumImageHosts)
     }
 
     @Test("Image host rules escape the host and match it exactly, never a longer host or one behind a user name")
@@ -199,6 +201,65 @@ struct ImageTests {
         #expect(seen.loads == 1)
         #expect(seen.trackers == [1])
         #expect(compiled == compiledFirst)
+    }
+
+    @Test("When Klartext's rules do not compile, rendering the same inputs again shows the text once and compiles nothing more")
+    func compileFailureOnce() async throws {
+        let (webView, coordinator, seen) = view()
+        var compiled = 0
+        coordinator.compileRules = { _, _, done in
+            compiled += 1
+            done(nil)
+        }
+        let html = #"<p>Hi</p><img src="https://a.example/x.png">"#
+        let images = EmailHTMLView.ImagePolicy.perImage({ _ in .load }, loadsAll: false, blockRules: nil)
+        coordinator.render(html: html, images: images, in: webView)
+        try await waitUntil(webView) { seen.loads == 1 }
+        let compiledFirst = compiled
+        for _ in 0..<5 {
+            coordinator.render(html: html, images: images, in: webView)
+        }
+        try await Task.sleep(for: .seconds(1.5))
+        #expect(seen.loads == 1)
+        #expect(seen.texts == 1)
+        #expect(seen.trackers == [0])
+        #expect(compiled == compiledFirst)
+    }
+
+    private static func identifiers() async -> [String] {
+        await withCheckedContinuation { done in
+            WKContentRuleListStore.default().getAvailableContentRuleListIdentifiers { done.resume(returning: $0 ?? []) }
+        }
+    }
+
+    private static func compile(_ identifier: String) async -> Bool {
+        await withCheckedContinuation { done in
+            WKContentRuleListStore.default().compileContentRuleList(
+                forIdentifier: identifier,
+                encodedContentRuleList: #"[{"trigger":{"url-filter":"never-matches"},"action":{"type":"block"}}]"#
+            ) { list, _ in done.resume(returning: list != nil) }
+        }
+    }
+
+    @Test("The first render of a process removes stale hash-named rule lists and still blocks as before")
+    func staleRulesSwept() async throws {
+        for identifier in ["klartext-image-hosts-stale", "klartext-block-rules-stale", "klartext-test-kept"] {
+            #expect(await Self.compile(identifier))
+        }
+        EmailHTMLView.Coordinator.staleRuleSweep = nil
+        let server = try ImageServer()
+        let port = try await server.port()
+        let html = #"<img src="http://127.0.0.1:\#(port)/a.gif"><div style="width:50px;height:50px;background-image:url(http://localhost:\#(port)/bg.gif)"></div>"#
+        let rules = #"[{"trigger":{"url-filter":"never-matches"},"action":{"type":"block"}}]"#
+        let images = EmailHTMLView.ImagePolicy.perImage({ _ in .load }, loadsAll: false, blockRules: rules)
+        let result = try await loaded(html, images: images, server: server)
+        #expect(result.requested == ["/a.gif"])
+        let left = await Self.identifiers()
+        #expect(!left.contains("klartext-image-hosts-stale"))
+        #expect(!left.contains("klartext-block-rules-stale"))
+        #expect(left.contains("klartext-test-kept"))
+        #expect(left.contains { $0.hasPrefix("klartext-image-hosts-") })
+        WKContentRuleListStore.default().removeContentRuleList(forIdentifier: "klartext-test-kept") { _ in }
     }
 
     @Test("A per-image page whose process dies twice is shown as text, however often it is rendered again between deaths")

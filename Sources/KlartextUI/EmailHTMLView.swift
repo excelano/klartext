@@ -231,11 +231,15 @@ public struct EmailHTMLView: UIViewRepresentable {
         /// Compiles the content rules a page loads under; tests can delay it.
         var compileRules: (_ identifier: String, _ rules: String, _ done: @escaping (WKContentRuleList?) -> Void) -> Void = {
             identifier, rules, done in
-            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: rules) { list, error in
-                if let error {
-                    Coordinator.log.error("Content rules \(identifier, privacy: .public) did not compile: \(error.localizedDescription, privacy: .public)")
+            nonisolated(unsafe) let done = done
+            Task { @MainActor in
+                await Coordinator.staleRulesSwept()
+                WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: rules) { list, error in
+                    if let error {
+                        Coordinator.log.error("Content rules \(identifier, privacy: .public) did not compile: \(error.localizedDescription, privacy: .public)")
+                    }
+                    done(list)
                 }
-                done(list)
             }
         }
 
@@ -244,6 +248,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         private enum Shown: Equatable {
             case page(PageBasis)
             case text(String)
+            case textFor(PageBasis)
         }
 
         private struct PageBasis: Equatable {
@@ -259,7 +264,28 @@ public struct EmailHTMLView: UIViewRepresentable {
 
         static let maximumImageHosts = 100
 
-        static func allowedHosts(for sources: [String]) -> [String] {
+        @MainActor static var staleRuleSweep: Task<Void, Never>?
+
+        private static let hashedRulePrefixes = ["klartext-image-hosts-", "klartext-block-rules-"]
+
+        @MainActor static func staleRulesSwept() async {
+            if staleRuleSweep == nil {
+                staleRuleSweep = Task { @MainActor in
+                    let store = WKContentRuleListStore.default()!
+                    let identifiers = await withCheckedContinuation { done in
+                        store.getAvailableContentRuleListIdentifiers { done.resume(returning: $0 ?? []) }
+                    }
+                    for identifier in identifiers where hashedRulePrefixes.contains(where: identifier.hasPrefix) {
+                        await withCheckedContinuation { done in
+                            store.removeContentRuleList(forIdentifier: identifier) { _ in done.resume() }
+                        }
+                    }
+                }
+            }
+            await staleRuleSweep?.value
+        }
+
+        static func allowedHosts(for sources: [String]) -> (hosts: [String], dropped: Int) {
             var hosts: [String] = []
             for source in sources where !source.unicodeScalars.contains(where: { $0 == "\\" || $0.properties.isWhitespace || $0.value < 0x20 }) {
                 guard let url = URL(string: source),
@@ -270,10 +296,7 @@ public struct EmailHTMLView: UIViewRepresentable {
                       !hosts.contains(host) else { continue }
                 hosts.append(host)
             }
-            if hosts.count > maximumImageHosts {
-                log.notice("Images from \(hosts.count - maximumImageHosts, privacy: .public) hosts past the first \(maximumImageHosts, privacy: .public) stay blocked")
-            }
-            return Array(hosts.prefix(maximumImageHosts))
+            return (Array(hosts.prefix(maximumImageHosts)), max(0, hosts.count - maximumImageHosts))
         }
 
         static func hostRules(for hosts: [String]) -> [String] {
@@ -394,11 +417,15 @@ public struct EmailHTMLView: UIViewRepresentable {
                 }
                 return
             }
-            let hosts = images.loadsAll ? [] : Self.allowedHosts(for: page.loadedSources)
+            let (hosts, dropped) = images.loadsAll ? ([], 0) : Self.allowedHosts(for: page.loadedSources)
             let basis = PageBasis(page: page.html, loadsAll: images.loadsAll, hosts: hosts, blockRules: images.blockRules)
             if perImage, shown == .page(basis) {
                 report(trackers: page.trackers)
                 return
+            }
+            if perImage, shown == .textFor(basis) { return }
+            if dropped > 0 {
+                Self.log.notice("Images from \(dropped, privacy: .public) hosts past the first \(Self.maximumImageHosts, privacy: .public) stay blocked")
             }
             compileBlockRules(images.blockRules) { blockList, refused in
                 guard ticket == self.preparing else { return }
@@ -409,7 +436,7 @@ public struct EmailHTMLView: UIViewRepresentable {
                 self.compileRules(identifier, rules) { ruleList in
                     guard ticket == self.preparing else { return }
                     guard let ruleList else {
-                        self.showText(of: html, ticket: ticket, in: webView)
+                        self.showText(of: html, ticket: ticket, as: .textFor(basis), in: webView)
                         return
                     }
                     self.keptOffset = identity != nil && identity == self.lastIdentity && self.load > 0
@@ -448,13 +475,13 @@ public struct EmailHTMLView: UIViewRepresentable {
 
         /// Loads the message as text, read from its HTML off the main thread, for the
         /// render `ticket` belongs to; a newer render wins.
-        private func showText(of html: String, ticket: Int, in webView: WKWebView) {
+        private func showText(of html: String, ticket: Int, as outcome: Shown? = nil, in webView: WKWebView) {
             Task { [weak webView] in
                 let text = await Task.detached(priority: .userInitiated) {
                     EmailHTMLView.textDocument(Klartext.plainText(fromHTML: html))
                 }.value
                 guard let webView, ticket == self.preparing else { return }
-                self.shown = .text(html)
+                self.shown = outcome ?? .text(html)
                 self.load += 1
                 self.navigation = webView.loadHTMLString(text, baseURL: nil)
                 self.onText?()
