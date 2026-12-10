@@ -608,6 +608,7 @@ public struct EmailHTMLView: UIViewRepresentable {
     public init(
         content: EmailContent,
         images: @escaping @Sendable (ImageElement) -> ImageDecision, // asked once per remote image
+        loadsAll: Bool,                   // the app loads every remote image but trackers
         blockRules: String? = nil,        // WebKit content rules JSON, applied to every load
         identity: AnyHashable? = nil,
         allowsTextSelection: Bool = true,
@@ -741,7 +742,12 @@ Nothing in a message reaches the network unless the consumer opts in. A `WKConte
 every load of any scheme and exempts only what never leaves the device: the locally loaded document
 (`about:`), `cid:` parts and `data:` bytes. One exemption can be added, remote images, and nothing
 else: stylesheets, scripts, fonts, frames, sockets and navigations stay blocked. `allowRemoteContent`
-adds it; with `images`, it is added when the app's decision loads at least one image. The
+adds it for every remote image, and so does `images` with `loadsAll`. With `images` and `loadsAll`
+false, it is added only for the hosts of the sources the decision loaded, each host exactly as
+written in the URL (a subdomain is its own host), at most 100 of them in page order: one rule allows
+`^https?://host/` and another `^https?://host:[0-9]+/`, so a host followed by a user name, as in
+`https://host:1@other/`, never matches. Hosts are lowercased and taken only when they are letters,
+digits, dots and hyphens, with each dot escaped for WebKit's regex; any other host is not allowed. The
 page also opens with a Content-Security-Policy of `font-src 'none'; style-src 'unsafe-inline'`, so
 no font file and no style sheet loads from any address, `data:` and `cid:` included, whether or not
 the page was rewritten. This is a privacy gate, not a convenience toggle: remote images are tracking
@@ -763,7 +769,9 @@ pixels, or an inline `style` giving `width`, `height`, `max-width` or `max-heigh
 icons.
 
 The decision covers elements only: an SVG `feImage`, a `<video poster>`, an `<input type=image>` and
-a CSS background still load a remote image once the image exemption is on, whatever the decision.
+a CSS background load a remote image whenever its host is allowed, which with `loadsAll` false means
+only from a host an image the app loaded is on. A redirect is a new request under the same rules, so
+one that stays on an allowed host is followed and one that leaves it is blocked.
 `blockRules` is a JSON array of WebKit content rules from the app, compiled into a list of its own
 beside Klartext's, so no rule in it can lift a block of Klartext's; WebKit applies both lists to
 every request, redirects included, which is how an app stops an image that redirects to a host it
@@ -813,6 +821,8 @@ The gate is verified on the simulator by hosting `EmailHTMLView` over a message 
 a remote stylesheet, a remote image and a remote frame: blocked, none of them load and the script
 does not run; with `allowRemoteContent`, the image loads and the rest stay blocked. The `cid:`
 inline image paints with remote content off. The image tests serve images from a local server and
-check which were requested: a decision that loads one host's images loads only those, a tracker is
+check which were requested: a decision that loads one host's images loads only those, follows a
+redirect on that host and blocks one to another host and a CSS background from another host, which
+loads with `loadsAll`, a tracker is
 not requested and is counted, `blockRules` stops an image the decision loads, and block rules that
 do not compile leave the page rendered with nothing requested.

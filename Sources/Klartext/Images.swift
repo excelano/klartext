@@ -29,13 +29,13 @@ public struct ImageElement: Sendable, Hashable {
 package struct PreparedPage: Sendable, Equatable {
     package let html: String
     package let trackers: Int
-    package let loadsImages: Bool
+    package let loadedSources: [String]
 }
 
 enum PageImages {
     struct Outcome {
         var trackers = 0
-        var loadsImages = false
+        var loadedSources: [String] = []
     }
 
     private static let sourceAttributes = ["src", "srcset", "href", "xlink:href"]
@@ -71,7 +71,7 @@ enum PageImages {
         guard sources.contains(where: { !embedded($0) }) else { return }
         switch decide(ImageElement(tag: tag, attributes: attributes, sources: sources)) {
         case .load:
-            outcome.loadsImages = true
+            outcome.loadedSources += sources.filter { !embedded($0) }
         case .leave:
             try strip(parts)
         case .tracker:

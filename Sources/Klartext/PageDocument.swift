@@ -33,7 +33,7 @@ extension Klartext {
             return PreparedPage(
                 html: try AnchorRewriter.serialized(document, from: html),
                 trackers: outcome.trackers,
-                loadsImages: outcome.loadsImages
+                loadedSources: outcome.loadedSources
             )
         } catch {
             throw RewriteError.unreadableHTML

@@ -28,7 +28,7 @@ struct ImagesTests {
         let image = try element(page, "#a")
         #expect(image.getAttributes()?.asList().map { $0.getKey() } == ["id", "alt", "width"])
         #expect(page.trackers == 1)
-        #expect(!page.loadsImages)
+        #expect(page.loadedSources.isEmpty)
     }
 
     @Test("A picture is asked once with every source, and leave strips its sources and its img")
@@ -75,7 +75,7 @@ struct ImagesTests {
             image.sources[0].contains("t.example") ? .tracker : image.sources[0].contains("a.example") ? .load : .leave
         }
         #expect(page.trackers == 2)
-        #expect(page.loadsImages)
+        #expect(page.loadedSources == ["https://a.example/x.png"])
     }
 
     @Test("A decision that loads one host's images keeps only that host's sources")
@@ -89,7 +89,7 @@ struct ImagesTests {
             #expect(page.html.contains(kept), "\(kept)")
         }
         #expect(!page.html.contains("a.example/3.png"))
-        #expect(page.loadsImages)
+        #expect(page.loadedSources == ["https://a.example/1.png", "https://a.example/5.png", "https://a.example/5b.png"])
     }
 
     @Test("Only embedded images are never asked and load as they are")
@@ -102,7 +102,7 @@ struct ImagesTests {
             #expect(page.html.contains(kept), "\(kept)")
         }
         #expect(!page.html.contains("cid:c") && !page.html.contains("t.example"))
-        #expect(!page.loadsImages)
+        #expect(page.loadedSources.isEmpty)
     }
 
     @Test("An img inside a picture is not asked on its own, and one outside it is")

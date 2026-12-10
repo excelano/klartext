@@ -62,6 +62,7 @@ public struct EmailHTMLView: UIViewRepresentable {
     public init(
         content: EmailContent,
         images: @escaping @Sendable (ImageElement) -> ImageDecision,
+        loadsAll: Bool,
         blockRules: String? = nil,
         identity: AnyHashable? = nil,
         allowsTextSelection: Bool = true,
@@ -72,7 +73,7 @@ public struct EmailHTMLView: UIViewRepresentable {
     ) {
         self.init(
             content: content,
-            images: .perImage(images, blockRules: blockRules),
+            images: .perImage(images, loadsAll: loadsAll, blockRules: blockRules),
             identity: identity,
             allowsTextSelection: allowsTextSelection,
             onLink: onLink,
@@ -104,15 +105,16 @@ public struct EmailHTMLView: UIViewRepresentable {
 
     struct ImagePolicy: Sendable {
         let decide: @Sendable (ImageElement) -> ImageDecision
+        let loadsAll: Bool
         let blockRules: String?
         let remoteContent: Bool?
 
         static func remoteContent(allowed: Bool) -> ImagePolicy {
-            ImagePolicy(decide: ImageDecision.remoteContent(allowed: allowed), blockRules: nil, remoteContent: allowed)
+            ImagePolicy(decide: ImageDecision.remoteContent(allowed: allowed), loadsAll: allowed, blockRules: nil, remoteContent: allowed)
         }
 
-        static func perImage(_ decide: @escaping @Sendable (ImageElement) -> ImageDecision, blockRules: String?) -> ImagePolicy {
-            ImagePolicy(decide: decide, blockRules: blockRules, remoteContent: nil)
+        static func perImage(_ decide: @escaping @Sendable (ImageElement) -> ImageDecision, loadsAll: Bool, blockRules: String?) -> ImagePolicy {
+            ImagePolicy(decide: decide, loadsAll: loadsAll, blockRules: blockRules, remoteContent: nil)
         }
     }
 
@@ -243,6 +245,26 @@ public struct EmailHTMLView: UIViewRepresentable {
             let blockRules: String?
         }
 
+        static let maximumImageHosts = 100
+
+        static func hostRules(for sources: [String]) -> [String] {
+            var hosts: [String] = []
+            for source in sources {
+                guard let url = URL(string: source),
+                      let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                      let host = url.host?.lowercased(), !host.isEmpty,
+                      host.allSatisfy({ ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "." || $0 == "-" }),
+                      !hosts.contains(host) else { continue }
+                hosts.append(host)
+            }
+            return hosts.prefix(maximumImageHosts).flatMap { host -> [String] in
+                let escaped = host.replacingOccurrences(of: ".", with: #"\\."#)
+                return ["/", ":[0-9]+/"].map { end in
+                    #"{"trigger":{"url-filter":"^https?://\#(escaped)\#(end)","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#
+                }
+            }
+        }
+
         static let linkMessage = "klartextLink"
         static let copyMessage = "klartextCopy"
 
@@ -343,16 +365,17 @@ public struct EmailHTMLView: UIViewRepresentable {
         private func show(_ page: PreparedPage?, html: String, images: ImagePolicy, identity: AnyHashable?, ticket: Int, in webView: WKWebView) {
             compileBlockRules(images.blockRules) { blockList, refused in
                 guard ticket == self.preparing else { return }
-                let allowsImages = !refused && (images.remoteContent ?? page?.loadsImages ?? false)
-                let identifier = allowsImages ? "klartext-remote-images" : "klartext-block-remote"
-                let rules = "[" + Self.blockAllRules + (allowsImages ? "," + Self.remoteImagesRule : "") + "]"
+                let exemptions = refused ? [] : images.loadsAll ? [Self.remoteImagesRule] : Self.hostRules(for: page?.loadedSources ?? [])
+                let identifier = exemptions.isEmpty ? "klartext-block-remote"
+                    : images.loadsAll ? "klartext-remote-images" : "klartext-image-hosts"
+                let rules = "[" + ([Self.blockAllRules] + exemptions).joined(separator: ",") + "]"
                 self.compileRules(identifier, rules) { ruleList in
                     guard ticket == self.preparing else { return }
                     guard let ruleList, let page else {
                         self.showText(of: html, ticket: ticket, in: webView)
                         return
                     }
-                    let shown = Shown(page: page.html, rules: identifier, blockRules: blockList == nil ? nil : images.blockRules)
+                    let shown = Shown(page: page.html, rules: rules, blockRules: blockList == nil ? nil : images.blockRules)
                     defer { self.onTrackers?(page.trackers) }
                     if images.remoteContent == nil, shown == self.shown { return }
                     self.keptOffset = identity != nil && identity == self.lastIdentity && self.load > 0

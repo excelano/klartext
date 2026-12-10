@@ -45,8 +45,13 @@ struct ImageTests {
                 let request = String(decoding: data ?? Data(), as: UTF8.self)
                 let path = request.split(separator: " ").dropFirst().first.map(String.init) ?? ""
                 self?.lock.withLock { self?.paths.append(path) }
-                let header = "HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: \(Self.gif.count)\r\nConnection: close\r\n\r\n"
-                connection.send(content: Data(header.utf8) + Self.gif, completion: .contentProcessed { _ in connection.cancel() })
+                let response: Data
+                if let query = path.split(separator: "?to=", maxSplits: 1).dropFirst().first, let target = query.removingPercentEncoding {
+                    response = Data("HTTP/1.1 302 Found\r\nLocation: \(target)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+                } else {
+                    response = Data("HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: \(Self.gif.count)\r\nConnection: close\r\n\r\n".utf8) + Self.gif
+                }
+                connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
             }
         }
     }
@@ -102,10 +107,59 @@ struct ImageTests {
         """
         let images = EmailHTMLView.ImagePolicy.perImage({ image in
             image.sources.allSatisfy { Self.host($0) == "127.0.0.1" } ? .load : .leave
-        }, blockRules: nil)
+        }, loadsAll: false, blockRules: nil)
         let result = try await loaded(html, images: images, server: server)
         #expect(result.requested == ["/a.gif", "/e.gif"])
         #expect(result.seen.texts == 0)
+    }
+
+    private static func redirect(_ from: String, to target: String) -> String {
+        from + "?to=" + target.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+    }
+
+    @Test("Loading some images allows only their hosts: same-host redirects follow, other hosts and CSS backgrounds stay blocked")
+    func loadedHostsOnly() async throws {
+        let server = try ImageServer()
+        let port = try await server.port()
+        let near = "http://127.0.0.1:\(port)", far = "http://localhost:\(port)"
+        let html = """
+        <img src="\(near)/a.gif">
+        <div style="width:50px;height:50px;background-image:url(\(far)/bg.gif)"></div>
+        <img src="\(Self.redirect(near + "/same", to: near + "/same-target.gif"))">
+        <img src="\(Self.redirect(near + "/cross", to: far + "/cross-target.gif"))">
+        """
+        let images = EmailHTMLView.ImagePolicy.perImage({ image in
+            image.sources.allSatisfy { Self.host($0) == "127.0.0.1" } ? .load : .leave
+        }, loadsAll: false, blockRules: nil)
+        let result = try await loaded(html, images: images, server: server)
+        #expect(result.requested.map { $0.split(separator: "?").first.map(String.init) ?? $0 }.sorted() == ["/a.gif", "/cross", "/same", "/same-target.gif"])
+    }
+
+    @Test("When the app loads all, a CSS background on another host loads as before")
+    func loadsAllBackground() async throws {
+        let server = try ImageServer()
+        let port = try await server.port()
+        let html = #"<img src="http://127.0.0.1:\#(port)/a.gif"><div style="width:50px;height:50px;background-image:url(http://localhost:\#(port)/bg.gif)"></div>"#
+        let result = try await loaded(html, images: .perImage({ _ in .load }, loadsAll: true, blockRules: nil), server: server)
+        #expect(result.requested == ["/a.gif", "/bg.gif"])
+    }
+
+    @Test("Image host rules escape the host and match it exactly, never a longer host or one behind a user name")
+    func hostRules() {
+        let rules = EmailHTMLView.Coordinator.hostRules(for: [
+            "https://img.a.example/x.png", "https://IMG.A.EXAMPLE:8443/y.png", "http://b.example/z.png",
+            "cid:x", "https://bad host/", "https://xn--bcher-kva.example/q.png", "https://[::1]/v.png",
+        ])
+        #expect(rules == [
+            #"{"trigger":{"url-filter":"^https?://img\\.a\\.example/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#,
+            #"{"trigger":{"url-filter":"^https?://img\\.a\\.example:[0-9]+/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#,
+            #"{"trigger":{"url-filter":"^https?://b\\.example/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#,
+            #"{"trigger":{"url-filter":"^https?://b\\.example:[0-9]+/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#,
+            #"{"trigger":{"url-filter":"^https?://xn--bcher-kva\\.example/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#,
+            #"{"trigger":{"url-filter":"^https?://xn--bcher-kva\\.example:[0-9]+/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}"#,
+        ])
+        let many = (0..<500).map { "https://h\($0).example/x.png" }
+        #expect(EmailHTMLView.Coordinator.hostRules(for: many).count == 2 * EmailHTMLView.Coordinator.maximumImageHosts)
     }
 
     @Test("Trackers are left out and their count reaches the callback")
@@ -113,7 +167,7 @@ struct ImageTests {
         let server = try ImageServer()
         let port = try await server.port()
         let html = #"<img src="http://127.0.0.1:\#(port)/photo.gif"><img src="http://127.0.0.1:\#(port)/open.gif">"#
-        let images = EmailHTMLView.ImagePolicy.perImage({ $0.sources.first?.hasSuffix("open.gif") == true ? .tracker : .load }, blockRules: nil)
+        let images = EmailHTMLView.ImagePolicy.perImage({ $0.sources.first?.hasSuffix("open.gif") == true ? .tracker : .load }, loadsAll: false, blockRules: nil)
         let result = try await loaded(html, images: images, server: server)
         #expect(result.requested == ["/photo.gif"])
         #expect(result.seen.trackers == [1])
@@ -125,7 +179,7 @@ struct ImageTests {
         let port = try await server.port()
         let html = #"<img src="http://127.0.0.1:\#(port)/photo.gif"><img src="http://127.0.0.1:\#(port)/hop/t.gif">"#
         let rules = #"[{"trigger":{"url-filter":"/hop/"},"action":{"type":"block"}}]"#
-        let result = try await loaded(html, images: .perImage({ _ in .load }, blockRules: rules), server: server)
+        let result = try await loaded(html, images: .perImage({ _ in .load }, loadsAll: false, blockRules: rules), server: server)
         #expect(result.requested == ["/photo.gif"])
     }
 
@@ -134,7 +188,7 @@ struct ImageTests {
         let server = try ImageServer()
         let port = try await server.port()
         let html = #"<p id="p">Hello</p><img src="http://127.0.0.1:\#(port)/photo.gif">"#
-        let result = try await loaded(html, images: .perImage({ _ in .load }, blockRules: "not rules"), server: server)
+        let result = try await loaded(html, images: .perImage({ _ in .load }, loadsAll: false, blockRules: "not rules"), server: server)
         #expect(result.requested.isEmpty)
         #expect(result.seen.texts == 0)
         #expect(try await result.webView.evaluateJavaScript("document.getElementById('p') !== null") as? Bool == true)
@@ -155,13 +209,13 @@ struct ImageTests {
     func reloadOnChange() async throws {
         let (webView, coordinator, seen) = view()
         let html = #"<p>Hi</p><img src="https://a.example/x.png">"#
-        coordinator.render(html: html, images: .perImage({ _ in .leave }, blockRules: nil), in: webView)
+        coordinator.render(html: html, images: .perImage({ _ in .leave }, loadsAll: false, blockRules: nil), in: webView)
         try await waitUntil(webView) { seen.loads == 1 }
-        coordinator.render(html: html, images: .perImage({ _ in .tracker }, blockRules: nil), in: webView)
+        coordinator.render(html: html, images: .perImage({ _ in .tracker }, loadsAll: false, blockRules: nil), in: webView)
         try await Task.sleep(for: .seconds(1))
         #expect(seen.loads == 1)
         #expect(seen.trackers == [0, 1])
-        coordinator.render(html: html, images: .perImage({ _ in .load }, blockRules: nil), in: webView)
+        coordinator.render(html: html, images: .perImage({ _ in .load }, loadsAll: false, blockRules: nil), in: webView)
         try await waitUntil(webView) { seen.loads == 2 }
         #expect(seen.loads == 2)
         #expect(seen.trackers == [0, 1, 0])
