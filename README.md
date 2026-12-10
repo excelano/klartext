@@ -63,7 +63,8 @@ EmailHTMLView(
     images: { image in /* image.tag, image.attributes, image.sources, image.parts */ .leave },
     loadsAll: false,                      // true when every image but trackers loads
     blockRules: trackerRules,             // optional WebKit content rules JSON
-    onTrackers: { count in /* trackers left out of this page */ }
+    onTrackers: { count in /* trackers left out of this page */ },
+    onBlockRulesFailed: { /* blockRules did not compile: no remote load is allowed */ }
 )
 ```
 
@@ -79,7 +80,8 @@ allowed as `allowRemoteContent` allows them; with it false, only image loads
 from the hosts of the images the app loaded are allowed, so a redirect on the
 same host is followed and anything from another host, a CSS background
 included, stays blocked. `blockRules` are applied to every load, redirects
-included. Block rules that do not compile leave every remote load blocked.
+included. Block rules that do not compile leave every remote load blocked and
+call `onBlockRulesFailed`.
 
 ## Design
 

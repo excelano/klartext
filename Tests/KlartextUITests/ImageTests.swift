@@ -60,6 +60,7 @@ struct ImageTests {
         var loads = 0
         var texts = 0
         var trackers: [Int] = []
+        var blockRulesFailed = 0
         var window: UIWindow?
     }
 
@@ -69,6 +70,7 @@ struct ImageTests {
         coordinator.onLoad = { _ in seen.loads += 1 }
         coordinator.onText = { seen.texts += 1 }
         coordinator.onTrackers = { seen.trackers.append($0) }
+        coordinator.onBlockRulesFailed = { seen.blockRulesFailed += 1 }
         let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
         window.isHidden = false
@@ -305,9 +307,10 @@ struct ImageTests {
         let rules = #"[{"trigger":{"url-filter":"/hop/"},"action":{"type":"block"}}]"#
         let result = try await loaded(html, images: .perImage({ _ in .load }, loadsAll: false, blockRules: rules), server: server)
         #expect(result.requested == ["/photo.gif"])
+        #expect(result.seen.blockRulesFailed == 0)
     }
 
-    @Test("Block rules that do not compile render the page with every remote load blocked")
+    @Test("Block rules that do not compile render the page with every remote load blocked, and the app hears of it")
     func brokenBlockRules() async throws {
         let server = try ImageServer()
         let port = try await server.port()
@@ -315,6 +318,7 @@ struct ImageTests {
         let result = try await loaded(html, images: .perImage({ _ in .load }, loadsAll: false, blockRules: "not rules"), server: server)
         #expect(result.requested.isEmpty)
         #expect(result.seen.texts == 0)
+        #expect(result.seen.blockRulesFailed == 1)
         #expect(try await result.webView.evaluateJavaScript("document.getElementById('p') !== null") as? Bool == true)
     }
 

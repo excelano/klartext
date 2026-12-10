@@ -38,6 +38,7 @@ public struct EmailHTMLView: UIViewRepresentable {
     private let onLoad: (@MainActor (EmailPage) -> Void)?
     private let onText: (@MainActor () -> Void)?
     private let onTrackers: (@MainActor (Int) -> Void)?
+    private let onBlockRulesFailed: (@MainActor () -> Void)?
 
     public init(
         content: EmailContent,
@@ -56,7 +57,8 @@ public struct EmailHTMLView: UIViewRepresentable {
             onLink: onLink,
             onLoad: onLoad,
             onText: onText,
-            onTrackers: nil
+            onTrackers: nil,
+            onBlockRulesFailed: nil
         )
     }
 
@@ -70,7 +72,8 @@ public struct EmailHTMLView: UIViewRepresentable {
         onLink: (@MainActor (EmailLink) -> Void)? = nil,
         onLoad: (@MainActor (EmailPage) -> Void)? = nil,
         onText: (@MainActor () -> Void)? = nil,
-        onTrackers: (@MainActor (Int) -> Void)? = nil
+        onTrackers: (@MainActor (Int) -> Void)? = nil,
+        onBlockRulesFailed: (@MainActor () -> Void)? = nil
     ) {
         self.init(
             content: content,
@@ -80,7 +83,8 @@ public struct EmailHTMLView: UIViewRepresentable {
             onLink: onLink,
             onLoad: onLoad,
             onText: onText,
-            onTrackers: onTrackers
+            onTrackers: onTrackers,
+            onBlockRulesFailed: onBlockRulesFailed
         )
     }
 
@@ -92,7 +96,8 @@ public struct EmailHTMLView: UIViewRepresentable {
         onLink: (@MainActor (EmailLink) -> Void)?,
         onLoad: (@MainActor (EmailPage) -> Void)?,
         onText: (@MainActor () -> Void)?,
-        onTrackers: (@MainActor (Int) -> Void)?
+        onTrackers: (@MainActor (Int) -> Void)?,
+        onBlockRulesFailed: (@MainActor () -> Void)?
     ) {
         self.content = content
         self.images = images
@@ -102,6 +107,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         self.onLoad = onLoad
         self.onText = onText
         self.onTrackers = onTrackers
+        self.onBlockRulesFailed = onBlockRulesFailed
     }
 
     struct ImagePolicy: Sendable {
@@ -172,6 +178,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         context.coordinator.onLoad = onLoad
         context.coordinator.onText = onText
         context.coordinator.onTrackers = onTrackers
+        context.coordinator.onBlockRulesFailed = onBlockRulesFailed
         context.coordinator.render(
             html: documentHTML,
             images: images,
@@ -211,6 +218,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         var onLoad: (@MainActor (EmailPage) -> Void)?
         var onText: (@MainActor () -> Void)?
         var onTrackers: (@MainActor (Int) -> Void)?
+        var onBlockRulesFailed: (@MainActor () -> Void)?
         var pasteboard = UIPasteboard.general
 
         private var lastHTML: String?
@@ -453,6 +461,9 @@ public struct EmailHTMLView: UIViewRepresentable {
                     self.navigation = webView.loadHTMLString(page.html, baseURL: nil)
                     self.reportedTrackers = nil
                     self.report(trackers: page.trackers)
+                    if refused {
+                        self.onBlockRulesFailed?()
+                    }
                 }
             }
         }

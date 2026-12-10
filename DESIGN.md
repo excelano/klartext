@@ -615,7 +615,8 @@ public struct EmailHTMLView: UIViewRepresentable {
         onLink: (@MainActor (EmailLink) -> Void)? = nil,
         onLoad: (@MainActor (EmailPage) -> Void)? = nil,
         onText: (@MainActor () -> Void)? = nil,
-        onTrackers: (@MainActor (Int) -> Void)? = nil // trackers left out, when it loads or changes
+        onTrackers: (@MainActor (Int) -> Void)? = nil, // trackers left out, when it loads or changes
+        onBlockRulesFailed: (@MainActor () -> Void)? = nil // blockRules did not compile; every remote load is blocked
     )
 }
 
@@ -789,8 +790,9 @@ one that stays on an allowed host is followed and one that leaves it is blocked.
 `blockRules` is a JSON array of WebKit content rules from the app, compiled into a list of its own
 beside Klartext's, so no rule in it can lift a block of Klartext's; WebKit applies both lists to
 every request, redirects included, which is how an app stops an image that redirects to a host it
-refuses. If `blockRules` fails to compile, the page loads with every remote load blocked and the
-failure goes to the system log. WebKit's rule regex has no alternation, so each exempt scheme is its
+refuses. If `blockRules` fails to compile, the page loads with every remote load blocked, the
+failure goes to the system log, and `onBlockRulesFailed` is called on the main actor each time
+such a page loads. WebKit's rule regex has no alternation, so each exempt scheme is its
 own rule. If Klartext's rule list fails to compile, the view shows the message as plain text rather
 than load it ungated.
 
