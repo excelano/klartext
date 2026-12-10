@@ -25,16 +25,18 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import WebKit
+import os
 import Klartext
 
 public struct EmailHTMLView: UIViewRepresentable {
     private let content: EmailContent
-    private let allowRemoteContent: Bool
+    private let images: ImagePolicy
     private let identity: AnyHashable?
     private let allowsTextSelection: Bool
     private let onLink: (@MainActor (EmailLink) -> Void)?
     private let onLoad: (@MainActor (EmailPage) -> Void)?
     private let onText: (@MainActor () -> Void)?
+    private let onTrackers: (@MainActor (Int) -> Void)?
 
     public init(
         content: EmailContent,
@@ -45,13 +47,73 @@ public struct EmailHTMLView: UIViewRepresentable {
         onLoad: (@MainActor (EmailPage) -> Void)? = nil,
         onText: (@MainActor () -> Void)? = nil
     ) {
+        self.init(
+            content: content,
+            images: .remoteContent(allowed: allowRemoteContent),
+            identity: identity,
+            allowsTextSelection: allowsTextSelection,
+            onLink: onLink,
+            onLoad: onLoad,
+            onText: onText,
+            onTrackers: nil
+        )
+    }
+
+    public init(
+        content: EmailContent,
+        images: @escaping @Sendable (ImageElement) -> ImageDecision,
+        blockRules: String? = nil,
+        identity: AnyHashable? = nil,
+        allowsTextSelection: Bool = true,
+        onLink: (@MainActor (EmailLink) -> Void)? = nil,
+        onLoad: (@MainActor (EmailPage) -> Void)? = nil,
+        onText: (@MainActor () -> Void)? = nil,
+        onTrackers: (@MainActor (Int) -> Void)? = nil
+    ) {
+        self.init(
+            content: content,
+            images: .perImage(images, blockRules: blockRules),
+            identity: identity,
+            allowsTextSelection: allowsTextSelection,
+            onLink: onLink,
+            onLoad: onLoad,
+            onText: onText,
+            onTrackers: onTrackers
+        )
+    }
+
+    private init(
+        content: EmailContent,
+        images: ImagePolicy,
+        identity: AnyHashable?,
+        allowsTextSelection: Bool,
+        onLink: (@MainActor (EmailLink) -> Void)?,
+        onLoad: (@MainActor (EmailPage) -> Void)?,
+        onText: (@MainActor () -> Void)?,
+        onTrackers: (@MainActor (Int) -> Void)?
+    ) {
         self.content = content
-        self.allowRemoteContent = allowRemoteContent
+        self.images = images
         self.identity = identity
         self.allowsTextSelection = allowsTextSelection
         self.onLink = onLink
         self.onLoad = onLoad
         self.onText = onText
+        self.onTrackers = onTrackers
+    }
+
+    struct ImagePolicy: Sendable {
+        let decide: @Sendable (ImageElement) -> ImageDecision
+        let blockRules: String?
+        let remoteContent: Bool?
+
+        static func remoteContent(allowed: Bool) -> ImagePolicy {
+            ImagePolicy(decide: ImageDecision.remoteContent(allowed: allowed), blockRules: nil, remoteContent: allowed)
+        }
+
+        static func perImage(_ decide: @escaping @Sendable (ImageElement) -> ImageDecision, blockRules: String?) -> ImagePolicy {
+            ImagePolicy(decide: decide, blockRules: blockRules, remoteContent: nil)
+        }
     }
 
     public func makeCoordinator() -> Coordinator { Coordinator() }
@@ -106,9 +168,10 @@ public struct EmailHTMLView: UIViewRepresentable {
         context.coordinator.onLink = onLink
         context.coordinator.onLoad = onLoad
         context.coordinator.onText = onText
+        context.coordinator.onTrackers = onTrackers
         context.coordinator.render(
             html: documentHTML,
-            allowRemoteContent: allowRemoteContent,
+            images: images,
             identity: identity,
             in: webView
         )
@@ -131,9 +194,10 @@ public struct EmailHTMLView: UIViewRepresentable {
     }
 
     /// Tracks the last render so an unrelated SwiftUI update doesn't reload the
-    /// page when nothing it cares about changed. Only a new body or a flip of the
-    /// remote-content gate reloads, and a reload for the same `identity` puts the
-    /// reader back where they were.
+    /// page when nothing it cares about changed. Only a new body, a flip of the
+    /// remote-content gate, or a decision that changes the page or its rules
+    /// reloads, and a reload for the same `identity` puts the reader back where
+    /// they were.
     /// Also the navigation delegate, routing tapped links out to the browser.
     public final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         /// Retains the cid handler for the web view's lifetime. The configuration
@@ -143,11 +207,13 @@ public struct EmailHTMLView: UIViewRepresentable {
         var onLink: (@MainActor (EmailLink) -> Void)?
         var onLoad: (@MainActor (EmailPage) -> Void)?
         var onText: (@MainActor () -> Void)?
+        var onTrackers: (@MainActor (Int) -> Void)?
         var pasteboard = UIPasteboard.general
 
         private var lastHTML: String?
-        private var lastAllowRemote: Bool?
+        private var lastImages: ImagePolicy?
         private var lastIdentity: AnyHashable?
+        private var shown: Shown?
         private var keptOffset: CGPoint?
         private var tappedLink: EmailLink?
         private(set) var load = 0
@@ -161,9 +227,20 @@ public struct EmailHTMLView: UIViewRepresentable {
         /// Compiles the content rules a page loads under; tests can delay it.
         var compileRules: (_ identifier: String, _ rules: String, _ done: @escaping (WKContentRuleList?) -> Void) -> Void = {
             identifier, rules, done in
-            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: rules) { list, _ in
+            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: rules) { list, error in
+                if let error {
+                    Coordinator.log.error("Content rules \(identifier, privacy: .public) did not compile: \(error.localizedDescription, privacy: .public)")
+                }
                 done(list)
             }
+        }
+
+        private static let log = Logger(subsystem: "Klartext", category: "EmailHTMLView")
+
+        private struct Shown: Equatable {
+            let page: String
+            let rules: String
+            let blockRules: String?
         }
 
         static let linkMessage = "klartextLink"
@@ -243,44 +320,64 @@ public struct EmailHTMLView: UIViewRepresentable {
         {"trigger":{"url-filter":"^https?://","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}
         """
 
-        func render(html: String, allowRemoteContent: Bool, identity: AnyHashable? = nil, in webView: WKWebView) {
-            guard lastHTML != html || lastAllowRemote != allowRemoteContent else { return }
-            keptOffset = identity != nil && identity == lastIdentity && load > 0 ? Self.pageOffset(of: webView.scrollView) : nil
+        func render(html: String, images: ImagePolicy, identity: AnyHashable? = nil, in webView: WKWebView) {
+            if let allowed = images.remoteContent, lastHTML == html, lastImages?.remoteContent == allowed { return }
             lastHTML = html
-            lastAllowRemote = allowRemoteContent
-            lastIdentity = identity
+            lastImages = images
             terminations = 0
 
             preparing += 1
             let ticket = preparing
             Task { [weak webView] in
-                let document = await Task.detached(priority: .userInitiated) {
-                    Self.prepared(html, allowRemoteContent: allowRemoteContent)
+                let page = await Task.detached(priority: .userInitiated) {
+                    Self.prepared(html, images: images.decide)
                 }.value
                 guard let webView, ticket == self.preparing else { return }
-                self.show(document, html: html, allowRemoteContent: allowRemoteContent, ticket: ticket, in: webView)
+                self.show(page, html: html, images: images, identity: identity, ticket: ticket, in: webView)
             }
         }
 
         /// Loads a prepared page under the content rules for remote images, or the
         /// message as text when it could not be prepared, unless a newer render took
         /// over while the rules compiled.
-        private func show(_ document: String?, html: String, allowRemoteContent: Bool, ticket: Int, in webView: WKWebView) {
-            let controller = webView.configuration.userContentController
-            controller.removeAllContentRuleLists()
-
-            let identifier = allowRemoteContent ? "klartext-remote-images" : "klartext-block-remote"
-            let rules = "[" + Self.blockAllRules
-                + (allowRemoteContent ? "," + Self.remoteImagesRule : "") + "]"
-            compileRules(identifier, rules) { ruleList in
+        private func show(_ page: PreparedPage?, html: String, images: ImagePolicy, identity: AnyHashable?, ticket: Int, in webView: WKWebView) {
+            compileBlockRules(images.blockRules) { blockList, refused in
                 guard ticket == self.preparing else { return }
-                guard let ruleList, let document else {
-                    self.showText(of: html, ticket: ticket, in: webView)
-                    return
+                let allowsImages = !refused && (images.remoteContent ?? page?.loadsImages ?? false)
+                let identifier = allowsImages ? "klartext-remote-images" : "klartext-block-remote"
+                let rules = "[" + Self.blockAllRules + (allowsImages ? "," + Self.remoteImagesRule : "") + "]"
+                self.compileRules(identifier, rules) { ruleList in
+                    guard ticket == self.preparing else { return }
+                    guard let ruleList, let page else {
+                        self.showText(of: html, ticket: ticket, in: webView)
+                        return
+                    }
+                    let shown = Shown(page: page.html, rules: identifier, blockRules: blockList == nil ? nil : images.blockRules)
+                    defer { self.onTrackers?(page.trackers) }
+                    if images.remoteContent == nil, shown == self.shown { return }
+                    self.keptOffset = identity != nil && identity == self.lastIdentity && self.load > 0
+                        ? Self.pageOffset(of: webView.scrollView) : nil
+                    self.lastIdentity = identity
+                    self.shown = shown
+                    self.load += 1
+                    let controller = webView.configuration.userContentController
+                    controller.removeAllContentRuleLists()
+                    controller.add(ruleList)
+                    if let blockList {
+                        controller.add(blockList)
+                    }
+                    self.navigation = webView.loadHTMLString(page.html, baseURL: nil)
                 }
-                self.load += 1
-                controller.add(ruleList)
-                self.navigation = webView.loadHTMLString(document, baseURL: nil)
+            }
+        }
+
+        private func compileBlockRules(_ blockRules: String?, _ done: @escaping (_ list: WKContentRuleList?, _ refused: Bool) -> Void) {
+            guard let blockRules else {
+                done(nil, false)
+                return
+            }
+            compileRules("klartext-block-rules", blockRules) { list in
+                done(list, list == nil)
             }
         }
 
@@ -292,9 +389,11 @@ public struct EmailHTMLView: UIViewRepresentable {
                     EmailHTMLView.textDocument(Klartext.plainText(fromHTML: html))
                 }.value
                 guard let webView, ticket == self.preparing else { return }
+                self.shown = nil
                 self.load += 1
                 self.navigation = webView.loadHTMLString(text, baseURL: nil)
                 self.onText?()
+                self.onTrackers?(0)
             }
         }
 
@@ -311,7 +410,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         /// to fit rather than spilling past the edge. Nil when the page cannot be
         /// parsed or prepared within the time limit, and the message is then shown
         /// as text. Runs off the main thread.
-        nonisolated static func prepared(_ html: String, allowRemoteContent: Bool) -> String? {
+        nonisolated static func prepared(_ html: String, images: (ImageElement) -> ImageDecision) -> PreparedPage? {
             let head =
                 // Render light: declare the page light-only so WebKit won't auto-
                 // darken it and the sender's own prefers-color-scheme:dark rules stay
@@ -326,7 +425,7 @@ public struct EmailHTMLView: UIViewRepresentable {
                 html,
                 head: head,
                 viewport: #"<meta name="viewport" content="width=device-width, initial-scale=1">"#,
-                showingImages: allowRemoteContent
+                images: images
             )
         }
 
@@ -385,7 +484,7 @@ public struct EmailHTMLView: UIViewRepresentable {
         /// the first.
         public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             (webView as? PageWebView)?.refuseDrags()
-            guard let html = lastHTML, let allowRemoteContent = lastAllowRemote else { return }
+            guard let html = lastHTML, let images = lastImages else { return }
             let now = uptime()
             if let last = lastTermination, now - last > crashWindow { terminations = 0 }
             lastTermination = now
@@ -393,7 +492,8 @@ public struct EmailHTMLView: UIViewRepresentable {
             switch terminations {
             case 1:
                 lastHTML = nil
-                render(html: html, allowRemoteContent: allowRemoteContent, identity: lastIdentity, in: webView)
+                shown = nil
+                render(html: html, images: images, identity: lastIdentity, in: webView)
                 terminations = 1
             case 2:
                 preparing += 1

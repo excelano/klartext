@@ -283,9 +283,9 @@ struct AnchorRewriterTests {
                 let reparsed = try SwiftSoup.parse(output)
                 #expect(try reparsed.select("font-face").isEmpty(), "\(page): \(output)")
                 #expect(try reparsed.select("a#x").isEmpty(), "\(page): \(output)")
-                let prepared = try Klartext.pageDocument(output, head: "", viewport: "", showingImages: false)
+                let prepared = try Klartext.pageDocument(output, head: "", viewport: "", images: { _ in .load }).html
                 #expect(try SwiftSoup.parse(prepared).select("font-face").isEmpty(), "\(page): \(prepared)")
-                let alone = try Klartext.pageDocument(page, head: "", viewport: "", showingImages: false)
+                let alone = try Klartext.pageDocument(page, head: "", viewport: "", images: { _ in .load }).html
                 #expect(try SwiftSoup.parse(alone).select("font-face").isEmpty(), "\(page): \(alone)")
             }
         }

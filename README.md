@@ -9,8 +9,8 @@ libraries:
   string and DOM work, no UI.
 - **KlartextUI**: iOS-only drop-in SwiftUI views that render a parsed body the
   way the sender intended: `EmailHTMLView` (a faithful WKWebView render, force
-  light, remote content gated off by default, `cid:` inline images served on
-  device) and `EmailTextView` (a native fold of visible text, quoted history,
+  light, remote content gated off by default, remote images loaded one by one
+  as the app decides, `cid:` inline images served on device) and `EmailTextView` (a native fold of visible text, quoted history,
   and signature). Depends on Klartext; built on top of it.
 
 Both are shared by two apps with deliberately different feels, **Blick** (a
@@ -55,7 +55,24 @@ let content = EmailContent(html: html, plainText: text, parts: parts)
 EmailHTMLView(content: content, allowRemoteContent: false) // faithful web render
 EmailHTMLView(content: content) { link in /* check link.url against link.text */ }
 EmailTextView(content: content)                            // native fold
+
+// Decide each remote image: .load, .leave, or .tracker (left out and counted).
+EmailHTMLView(
+    content: content,
+    images: { image in /* image.tag, image.attributes, image.sources */ .leave },
+    blockRules: trackerRules,             // optional WebKit content rules JSON
+    onTrackers: { count in /* trackers left out of this page */ }
+)
 ```
+
+`allowRemoteContent` loads every remote image when true and none when false,
+leaving out the images Klartext's own pixel test catches either way. With
+`images`, the app decides each `<img>`, `<picture>` (its `<source>` elements
+and fallback `<img>` as one image) and SVG `<image>` whose sources include one
+other than `cid:` or `data:`; an image it leaves or calls a tracker has every
+source removed before WebKit sees the page. Remote images load only when the
+app loads at least one, and `blockRules` are applied to every load, redirects
+included. Block rules that do not compile leave every remote load blocked.
 
 ## Design
 
@@ -71,7 +88,8 @@ crosses the public API, so a consumer never imports it. KlartextUI additionally
 uses WebKit and SwiftUI, both system frameworks, no third party. There is no
 network, telemetry, or off-device logging anywhere in the package; the only
 network a consumer can trigger is KlartextUI loading remote images, and only
-after explicitly opting in with `allowRemoteContent`.
+after explicitly opting in with `allowRemoteContent` or an `images` decision
+that loads them.
 
 ## Requirements
 

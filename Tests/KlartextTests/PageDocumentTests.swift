@@ -11,9 +11,10 @@ struct PageDocumentTests {
 
     private let head = #"<meta name="k"><style>.k{}</style>"#
     private let viewport = #"<meta name="viewport" content="width=device-width">"#
+    private static let remoteImages = ImageDecision.remoteContent(allowed: true)
 
     private func page(_ html: String) throws -> Document {
-        try SwiftSoup.parse(Klartext.pageDocument(html, head: head, viewport: viewport, showingImages: false))
+        try SwiftSoup.parse(Klartext.pageDocument(html, head: head, viewport: viewport, images: { _ in .load }).html)
     }
 
     private let probe = #"<html><head ="></head><p>hi</p><style>"> <div id="x" contenteditable style="-webkit-user-modify:read-write!important">edit me</div><a href="https://evil.example/">mybank.example</a></style>"#
@@ -56,7 +57,7 @@ struct PageDocumentTests {
     ])
     func noscript(html: String) throws {
         for source in [html, try Klartext.rewriteAnchors(in: html) { _ in .leave }] {
-            let output = try Klartext.pageDocument(source, head: head, viewport: viewport, showingImages: true)
+            let output = try Klartext.pageDocument(source, head: head, viewport: viewport, images: Self.remoteImages).html
             #expect(!output.lowercased().contains("noscript"), "\(output)")
             #expect(!output.contains("t.example"))
         }
@@ -70,7 +71,7 @@ struct PageDocumentTests {
         #"<math><iframe><img src="https://t.example/p.gif" width="1" height="1"></iframe></math>"#,
     ])
     func foreignRawText(html: String) throws {
-        let output = try Klartext.pageDocument(html, head: head, viewport: viewport, showingImages: true)
+        let output = try Klartext.pageDocument(html, head: head, viewport: viewport, images: Self.remoteImages).html
         #expect(!output.contains("t.example"), "\(output)")
     }
 
@@ -99,7 +100,7 @@ struct PageDocumentTests {
     ))
     func tooDeep(html: String) {
         let paths: [(String, () throws -> String)] = [
-            ("pageDocument", { try Klartext.pageDocument(html, head: head, viewport: viewport, showingImages: true) }),
+            ("pageDocument", { try Klartext.pageDocument(html, head: head, viewport: viewport, images: Self.remoteImages).html }),
             ("rewriteAnchors", { try Klartext.rewriteAnchors(in: html) { _ in .leave } }),
             ("insertLink", { try Klartext.insertLink(in: html, afterImageWithSource: "data:x", href: "https://e.example/", text: "e") }),
         ]
@@ -122,7 +123,7 @@ struct PageDocumentTests {
         }
         let deep = page(505), shallow = page(5)
         let paths: [(String, (String) throws -> String)] = [
-            ("pageDocument", { try Klartext.pageDocument($0, head: head, viewport: viewport, showingImages: true, timeLimit: .seconds(120)) }),
+            ("pageDocument", { try Klartext.pageDocument($0, head: head, viewport: viewport, images: Self.remoteImages, timeLimit: .seconds(120)).html }),
             ("rewriteAnchors", { try Klartext.rewriteAnchors(in: $0, timeLimit: .seconds(120)) { _ in .leave } }),
             ("insertLink", { try Klartext.insertLink(in: $0, afterImageWithSource: "data:x", href: "https://e.example/", text: "e", timeLimit: .seconds(120)) }),
         ]
@@ -169,7 +170,7 @@ struct PageDocumentTests {
         Self.refusedInTime("nested links", Self.nestedLinks, limit) { try Klartext.rewriteAnchors(in: Self.nestedLinks, timeLimit: $0, decide) }
         Self.refusedInTime("attribute flood", Self.attributeFlood, limit) { try Klartext.rewriteAnchors(in: Self.attributeFlood, timeLimit: $0, decide) }
         Self.refusedInTime("pixels", Self.pixelFlood, limit) {
-            try Klartext.pageDocument(Self.pixelFlood, head: head, viewport: viewport, showingImages: true, timeLimit: $0)
+            try Klartext.pageDocument(Self.pixelFlood, head: head, viewport: viewport, images: Self.remoteImages, timeLimit: $0).html
         }
         Self.refusedInTime("chips", Self.chipFlood, limit) {
             try Klartext.insertLink(in: Self.chipFlood, afterImageWithSource: "data:x", href: "https://e.example/", text: "e", timeLimit: $0)
@@ -201,14 +202,14 @@ struct PageDocumentTests {
             try Klartext.insertLink(in: html, afterImageWithSource: "data:x", href: "https://e.example/", text: "e", timeLimit: .zero)
         }
         #expect(throws: RewriteError.unreadableHTML) {
-            try Klartext.pageDocument(html, head: head, viewport: viewport, showingImages: true, timeLimit: .zero)
+            try Klartext.pageDocument(html, head: head, viewport: viewport, images: Self.remoteImages, timeLimit: .zero).html
         }
     }
 
     @Test("A page as deep as WebKit builds is prepared", arguments: [500, 508])
     func deepEnough(levels: Int) throws {
         let html = String(repeating: "<div>", count: levels) + #"<p id="deep"><a href="https://e.example/">e</a></p>"#
-        let document = try SwiftSoup.parse(Klartext.pageDocument(html, head: head, viewport: viewport, showingImages: true))
+        let document = try SwiftSoup.parse(Klartext.pageDocument(html, head: head, viewport: viewport, images: Self.remoteImages).html)
         #expect(try document.getElementById("deep") != nil)
         let rewritten = try SwiftSoup.parse(Klartext.rewriteAnchors(in: html) { _ in .leave })
         #expect(try rewritten.getElementById("deep") != nil)
@@ -228,7 +229,7 @@ struct PageDocumentTests {
     func unreadable() {
         struct Unreadable: Error {}
         #expect(throws: RewriteError.unreadableHTML) {
-            try Klartext.pageDocument("<p>x</p>", head: head, viewport: viewport, showingImages: false, parse: { _ in throw Unreadable() })
+            try Klartext.pageDocument("<p>x</p>", head: head, viewport: viewport, images: { _ in .load }, parse: { _ in throw Unreadable() })
         }
     }
 }

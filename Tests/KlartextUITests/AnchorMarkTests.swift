@@ -34,7 +34,7 @@ struct AnchorMarkTests {
         let page = Page(webView: webView, coordinator: coordinator)
         coordinator.onLink = { page.links.append($0) }
         webView.frame = CGRect(x: 0, y: 0, width: width, height: 800)
-        coordinator.render(html: html, allowRemoteContent: false, in: webView)
+        coordinator.render(html: html, images: .remoteContent(allowed: false), in: webView)
         try await waitUntil {
             try await webView.evaluateJavaScript("document.readyState === 'complete' && document.getElementById('end') !== null", in: nil, contentWorld: .defaultClient) as? Bool == true
         }

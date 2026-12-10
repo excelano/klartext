@@ -17,7 +17,7 @@ struct TrackingPixelTests {
     }
 
     private func shown(_ html: String, showingImages: Bool = true) -> String {
-        (try? Klartext.pageDocument(html, head: "", viewport: "", showingImages: showingImages)) ?? ""
+        (try? Klartext.pageDocument(html, head: "", viewport: "", images: ImageDecision.remoteContent(allowed: showingImages)).html) ?? ""
     }
 
     @Test("Show Images still leaves out tracking pixels")
@@ -44,8 +44,7 @@ struct TrackingPixelTests {
         #"width="5" height="6""#, #"width="1""#, #"width="100%" height="1""#, #"style="width:2px; height:2px""#,
     ])
     func notPixels(attributes: String) {
-        let html = #"<img src="https://x.test/a.gif" \#(attributes)>"#
-        #expect(shown(html) == shown(html, showingImages: false))
+        #expect(sources(shown(#"<img src="https://x.test/a.gif" \#(attributes)>"#)) == ["https://x.test/a.gif"])
     }
 
     @Test("The element stays and only its remote sources go")
@@ -85,10 +84,10 @@ struct TrackingPixelTests {
         #expect(try SwiftSoup.parse(result).select("img").last()?.attr("title") == "a > b")
     }
 
-    @Test("Without remote content the document is left alone")
+    @Test("Without remote content every remote source goes, and embedded ones stay")
     func remoteBlocked() {
-        let html = #"<img src="https://x.test/open.gif" width="1" height="1">"#
-        #expect(sources(shown(html, showingImages: false)) == ["https://x.test/open.gif"])
+        let html = #"<img src="https://x.test/open.gif" width="1" height="1"><img src="https://x.test/photo.jpg"><img src="cid:logo@x">"#
+        #expect(sources(shown(html, showingImages: false)) == ["cid:logo@x"])
     }
 }
 

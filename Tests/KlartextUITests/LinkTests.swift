@@ -20,7 +20,7 @@ struct LinkTests {
         var links: [EmailLink] = []
         coordinator.onLink = { links.append($0) }
         let webView = EmailHTMLView.makeWebView(parts: [], coordinator: coordinator)
-        coordinator.render(html: html, allowRemoteContent: false, in: webView)
+        coordinator.render(html: html, images: .remoteContent(allowed: false), in: webView)
 
         try await waitUntil {
             try await webView.evaluateJavaScript("document.getElementById('link') !== null", in: nil, contentWorld: .defaultClient) as? Bool == true
@@ -48,7 +48,7 @@ struct LinkTests {
         window.addSubview(webView)
         webView.frame = window.bounds
         defer { window.isHidden = true }
-        coordinator.render(html: #"<p id="p">Hello <b>there</b></p>"#, allowRemoteContent: false, in: webView)
+        coordinator.render(html: #"<p id="p">Hello <b>there</b></p>"#, images: .remoteContent(allowed: false), in: webView)
         for expected in [1, 2, 3] {
             if expected > 1 { webView.perform(NSSelectorFromString("_killWebContentProcess")) }
             try await waitUntil {
@@ -78,7 +78,7 @@ struct LinkTests {
         window.addSubview(webView)
         webView.frame = window.bounds
         defer { window.isHidden = true }
-        coordinator.render(html: #"<p id="p">Hello</p>"#, allowRemoteContent: false, in: webView)
+        coordinator.render(html: #"<p id="p">Hello</p>"#, images: .remoteContent(allowed: false), in: webView)
         for expected in [1, 2, 3] {
             if expected > 1 {
                 try await Task.sleep(for: .seconds(1.5))
@@ -109,7 +109,7 @@ struct LinkTests {
         window.addSubview(webView)
         webView.frame = window.bounds
         defer { window.isHidden = true }
-        coordinator.render(html: #"<p id="p">Hello</p>"#, allowRemoteContent: false, in: webView)
+        coordinator.render(html: #"<p id="p">Hello</p>"#, images: .remoteContent(allowed: false), in: webView)
         for expected in [1, 2, 3] {
             if expected > 1 {
                 uptime += coordinator.crashWindow + 1
@@ -136,7 +136,7 @@ struct LinkTests {
         window.addSubview(webView)
         webView.frame = window.bounds
         defer { window.isHidden = true }
-        coordinator.render(html: #"<a href="https://evil.example/">link</a>"#, allowRemoteContent: false, in: webView)
+        coordinator.render(html: #"<a href="https://evil.example/">link</a>"#, images: .remoteContent(allowed: false), in: webView)
         try await waitUntil {
             _ = try? await webView.evaluateJavaScript("0")
             return loaded == 1
@@ -184,7 +184,7 @@ struct LinkTests {
         window.addSubview(webView)
         webView.frame = window.bounds
         #expect(dragsAllowed(in: webView) == 0)
-        coordinator.render(html: #"<a href="https://evil.example/">link</a>"#, allowRemoteContent: false, in: webView)
+        coordinator.render(html: #"<a href="https://evil.example/">link</a>"#, images: .remoteContent(allowed: false), in: webView)
         try await waitUntil {
             _ = try? await webView.evaluateJavaScript("0")
             return loaded == 1
@@ -209,7 +209,7 @@ struct LinkTests {
         window.isHidden = false
         window.addSubview(webView)
         webView.frame = window.bounds
-        coordinator.render(html: #"<p id="p">Pay at <a href="https://evil.example/">mybank.example</a> today</p>"#, allowRemoteContent: false, in: webView)
+        coordinator.render(html: #"<p id="p">Pay at <a href="https://evil.example/">mybank.example</a> today</p>"#, images: .remoteContent(allowed: false), in: webView)
         try await waitUntil {
             _ = try? await webView.evaluateJavaScript("0")
             return loaded == 1
@@ -245,7 +245,7 @@ struct LinkTests {
         let board = try #require(UIPasteboard(name: UIPasteboard.Name("klartext-cut-test"), create: true))
         board.items = []
         coordinator.pasteboard = board
-        coordinator.render(html: html, allowRemoteContent: false, in: webView)
+        coordinator.render(html: html, images: .remoteContent(allowed: false), in: webView)
         try await waitUntil {
             _ = try? await webView.evaluateJavaScript("0")
             return loaded == 1
@@ -471,7 +471,7 @@ struct LinkTests {
             window.addSubview(webView)
             webView.frame = window.bounds
             defer { window.isHidden = true }
-            coordinator.render(html: html, allowRemoteContent: false, in: webView)
+            coordinator.render(html: html, images: .remoteContent(allowed: false), in: webView)
             try await waitUntil {
                 _ = try? await webView.evaluateJavaScript("0")
                 return loaded == 1
@@ -491,8 +491,8 @@ struct LinkTests {
         window.addSubview(webView)
         webView.frame = window.bounds
         defer { window.isHidden = true }
-        coordinator.render(html: deep, allowRemoteContent: false, in: webView)
-        coordinator.render(html: normal, allowRemoteContent: false, in: webView)
+        coordinator.render(html: deep, images: .remoteContent(allowed: false), in: webView)
+        coordinator.render(html: normal, images: .remoteContent(allowed: false), in: webView)
         try await waitUntil {
             _ = try? await webView.evaluateJavaScript("0")
             return loaded == 1

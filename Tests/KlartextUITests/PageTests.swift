@@ -48,7 +48,7 @@ struct PageTests {
     @Test("Once a page has loaded, onLoad hands over a PDF of all of it")
     func pdfOfWholePage() async throws {
         let (webView, coordinator, loads) = view()
-        coordinator.render(html: tall, allowRemoteContent: false, in: webView)
+        coordinator.render(html: tall, images: .remoteContent(allowed: false), in: webView)
         try await waitUntil(webView) { !loads.pages.isEmpty }
         #expect(loads.pages.count == 1)
         let data = try await #require(loads.pages.first).pdf()
@@ -64,9 +64,9 @@ struct PageTests {
         let pixel = #"<img width="1" height="1" src="https://t.example/p.gif" srcset="https://t.example/p.gif 1x" href="https://t.example/p.gif" xlink:href="https://t.example/p.gif">"#
         let slow = String(repeating: "<div>", count: 505) + String(repeating: pixel, count: 12000)
         let start = ContinuousClock.now
-        coordinator.render(html: slow, allowRemoteContent: true, in: webView)
+        coordinator.render(html: slow, images: .remoteContent(allowed: true), in: webView)
         let held = ContinuousClock.now - start
-        coordinator.render(html: #"<p id="newest">Newest</p>"#, allowRemoteContent: false, in: webView)
+        coordinator.render(html: #"<p id="newest">Newest</p>"#, images: .remoteContent(allowed: false), in: webView)
         try await waitUntil(webView) { !loads.pages.isEmpty }
         try await Task.sleep(for: .seconds(3))
         print("render held the main thread for \(held)")
@@ -89,9 +89,9 @@ struct PageTests {
         let refused = String(repeating: "<div>", count: 600) + "<p>Older message</p>"
         let pixel = #"<img width="1" height="1" src="https://t.example/p.gif" srcset="https://t.example/p.gif 1x">"#
         let newer = "<p>Newest message</p>" + String(repeating: "<div>", count: 505) + String(repeating: pixel, count: 3000)
-        coordinator.render(html: refused, allowRemoteContent: false, in: webView)
+        coordinator.render(html: refused, images: .remoteContent(allowed: false), in: webView)
         try await Task.sleep(for: .milliseconds(100))
-        coordinator.render(html: newer, allowRemoteContent: true, in: webView)
+        coordinator.render(html: newer, images: .remoteContent(allowed: true), in: webView)
         try await Task.sleep(for: .seconds(4))
         try await waitUntil(webView) { !loads.pages.isEmpty }
         let text = try await webView.evaluateJavaScript("document.body.innerText") as? String ?? ""
@@ -102,9 +102,9 @@ struct PageTests {
     @Test("A page that has been replaced can no longer be read, and the new one is handed over")
     func replacedPage() async throws {
         let (webView, coordinator, loads) = view()
-        coordinator.render(html: "<p>First</p>", allowRemoteContent: false, in: webView)
+        coordinator.render(html: "<p>First</p>", images: .remoteContent(allowed: false), in: webView)
         try await waitUntil(webView) { !loads.pages.isEmpty }
-        coordinator.render(html: "<p>Second</p>", allowRemoteContent: false, in: webView)
+        coordinator.render(html: "<p>Second</p>", images: .remoteContent(allowed: false), in: webView)
         try await waitUntil(webView) { loads.pages.count == 2 }
         try #require(loads.pages.count == 2)
         await #expect(throws: EmailPageError.replaced) { try await loads.pages[0].pdf() }
@@ -116,11 +116,11 @@ struct PageTests {
     /// is scrolled to and where its top is.
     private func scrolled(to offset: CGFloat, then html: String, identity: AnyHashable?, firstIdentity: AnyHashable? = "message-1", allowRemoteContent: Bool = false, first: String? = nil) async throws -> (offset: CGFloat, top: CGFloat) {
         let (webView, coordinator, loads) = view()
-        coordinator.render(html: first ?? tall, allowRemoteContent: false, identity: firstIdentity, in: webView)
+        coordinator.render(html: first ?? tall, images: .remoteContent(allowed: false), identity: firstIdentity, in: webView)
         try await waitUntil(webView) { loads.pages.count == 1 }
         try await Task.sleep(for: .milliseconds(500))
         webView.scrollView.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
-        coordinator.render(html: html, allowRemoteContent: allowRemoteContent, identity: identity, in: webView)
+        coordinator.render(html: html, images: .remoteContent(allowed: allowRemoteContent), identity: identity, in: webView)
         try await waitUntil(webView) { loads.pages.count == 2 }
         try #require(loads.pages.count == 2)
         try await Task.sleep(for: .milliseconds(500))
@@ -159,10 +159,10 @@ struct PageTests {
     @Test("A late finish from the page before is not handed over as the current page")
     func staleFinish() async throws {
         let (webView, coordinator, loads) = view()
-        coordinator.render(html: "<p>First</p>", allowRemoteContent: false, in: webView)
+        coordinator.render(html: "<p>First</p>", images: .remoteContent(allowed: false), in: webView)
         try await waitUntil(webView) { loads.pages.count == 1 }
         let first = try #require(coordinator.navigation)
-        coordinator.render(html: "<p>Second</p>", allowRemoteContent: false, in: webView)
+        coordinator.render(html: "<p>Second</p>", images: .remoteContent(allowed: false), in: webView)
         try await waitUntil(webView) { coordinator.navigation !== first }
         coordinator.webView(webView, didFinish: first)
         try await waitUntil(webView) { loads.pages.count >= 2 }
@@ -175,7 +175,7 @@ struct PageTests {
     @Test("A page whose view is gone can no longer be read")
     func goneView() async throws {
         var (webView, coordinator, loads): (WKWebView?, EmailHTMLView.Coordinator, Loads) = view()
-        coordinator.render(html: "<p>Gone</p>", allowRemoteContent: false, in: webView!)
+        coordinator.render(html: "<p>Gone</p>", images: .remoteContent(allowed: false), in: webView!)
         try await waitUntil(webView!) { !loads.pages.isEmpty }
         let page = try #require(loads.pages.first)
         webView?.removeFromSuperview()

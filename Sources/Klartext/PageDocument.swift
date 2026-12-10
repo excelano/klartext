@@ -7,17 +7,17 @@ import SwiftSoup
 extension Klartext {
     /// The page a web view loads for `html`: parsed, without the fonts a rewrite
     /// removes, with `head` put first in the head the parser found and `viewport`
-    /// ahead of it when the page sets none, the remote sources of tracking pixels
-    /// removed when images are shown, and written out again, so the web view parses
-    /// what this parser built. A page that takes longer than `timeLimit` is refused.
+    /// ahead of it when the page sets none, every source of each image `images`
+    /// leaves out removed, and written out again, so the web view parses what this
+    /// parser built. A page that takes longer than `timeLimit` is refused.
     package static func pageDocument(
         _ html: String,
         head: String,
         viewport: String,
-        showingImages: Bool,
+        images: (ImageElement) -> ImageDecision,
         timeLimit: Duration = defaultTimeLimit,
         parse: (String) throws -> Document = { try SwiftSoup.parse($0) }
-    ) throws -> String {
+    ) throws -> PreparedPage {
         do {
             let deadline = Deadline(timeLimit)
             let document = try parse(html)
@@ -25,14 +25,16 @@ extension Klartext {
             guard let documentHead = document.head() else { throw RewriteError.unreadableHTML }
             try PageTree.align(document, deadline: deadline)
             try AnchorRewriter.withoutFonts(document, deadline: deadline)
-            if showingImages {
-                try TrackingPixel.neutralize(document, deadline: deadline)
-            }
+            let outcome = try PageImages.apply(document, deadline: deadline, images)
             try documentHead.prepend(head)
             if try document.select("meta[name=viewport]").isEmpty() {
                 try documentHead.prepend(viewport)
             }
-            return try AnchorRewriter.serialized(document, from: html)
+            return PreparedPage(
+                html: try AnchorRewriter.serialized(document, from: html),
+                trackers: outcome.trackers,
+                loadsImages: outcome.loadsImages
+            )
         } catch {
             throw RewriteError.unreadableHTML
         }

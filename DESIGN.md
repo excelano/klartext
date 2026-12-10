@@ -605,7 +605,26 @@ public struct EmailHTMLView: UIViewRepresentable {
         onLoad: (@MainActor (EmailPage) -> Void)? = nil,
         onText: (@MainActor () -> Void)? = nil // the page could not be prepared and its text loaded instead
     )
+    public init(
+        content: EmailContent,
+        images: @escaping @Sendable (ImageElement) -> ImageDecision, // asked once per remote image
+        blockRules: String? = nil,        // WebKit content rules JSON, applied to every load
+        identity: AnyHashable? = nil,
+        allowsTextSelection: Bool = true,
+        onLink: (@MainActor (EmailLink) -> Void)? = nil,
+        onLoad: (@MainActor (EmailPage) -> Void)? = nil,
+        onText: (@MainActor () -> Void)? = nil,
+        onTrackers: (@MainActor (Int) -> Void)? = nil // trackers left out, after each render
+    )
 }
+
+// One image of a page, and what the app does with it.
+public struct ImageElement: Sendable, Hashable {
+    public let tag: String                  // img, picture or image
+    public let attributes: [String: String] // names lowercased; a picture's are its fallback img's
+    public let sources: [String]            // every URL it would load, srcset candidates included
+}
+public enum ImageDecision: Sendable, Hashable { case load, leave, tracker }
 
 // A page the view has loaded, handed to `onLoad` once it is laid out.
 @MainActor public struct EmailPage {
@@ -711,7 +730,8 @@ on a fresh configuration per `makeUIView`, registered before the web view exists
 the coordinator; the call site keys the view identity on the message so SwiftUI rebuilds it on
 message change.
 
-A new `html` or a flip of `allowRemoteContent` reloads the page; nothing else does. When the
+A new `html` or a flip of `allowRemoteContent` reloads the page, and so does an `images` decision
+or `blockRules` that changes the prepared page or its rules; nothing else does. When the
 caller passes the same non-nil `identity` as for the page before, as when an app marks a page
 again after the reader approves a site, the reload keeps the reader's place: the scroll position,
 taken in the page's CSS pixels, is restored once the new page has been fitted to width, and stops
@@ -719,22 +739,38 @@ at the new page's end if it is shorter. A different `identity`, or none, starts 
 
 Nothing in a message reaches the network unless the consumer opts in. A `WKContentRuleList` blocks
 every load of any scheme and exempts only what never leaves the device: the locally loaded document
-(`about:`), `cid:` parts and `data:` bytes. `allowRemoteContent` adds one exemption, remote images,
-and nothing else: stylesheets, scripts, fonts, frames, sockets and navigations stay blocked. The
+(`about:`), `cid:` parts and `data:` bytes. One exemption can be added, remote images, and nothing
+else: stylesheets, scripts, fonts, frames, sockets and navigations stay blocked. `allowRemoteContent`
+adds it; with `images`, it is added when the app's decision loads at least one image. The
 page also opens with a Content-Security-Policy of `font-src 'none'; style-src 'unsafe-inline'`, so
 no font file and no style sheet loads from any address, `data:` and `cid:` included, whether or not
 the page was rewritten. This is a privacy gate, not a convenience toggle: remote images are tracking
-pixels and a new external destination, so loading them is the consumer's explicit choice. Even with
-the gate open, an `<img>` or SVG `<image>` that is a likely beacon has its remote `src`, `srcset`
-and `href` removed before the page loads, keeping the element so the layout does not shift: declared
-`width` and `height` whose product is at most 25 square pixels, or an inline `style` giving `width`,
-`height`, `max-width` or `max-height` of 1px or less, `display:none` or `visibility:hidden`. A
-repeated address is not a signal, since newsletters repeat icons, and `data:` and `cid:` images are
-never touched. The edit is made on the parsed page the view serializes for its head. The filter is a
-best effort: an SVG `feImage`, a `<picture>` `<source>` and a CSS background still load a remote
-image once the gate is open, whatever its size. WebKit's rule regex has no alternation, so each
-exempt scheme is its own rule. If the rule list fails to compile, the view shows the message as
-plain text rather than load it ungated.
+pixels and a new external destination, so loading them is the consumer's explicit choice.
+
+Each image is decided on the parsed page the view serializes for its head, before WebKit sees it.
+An image is an `<img>` (`src` and every `srcset` candidate), a `<picture>` (each child `<source>`'s
+`srcset` candidates and its fallback `<img>`, asked about once), or an SVG `<image>` (`href` and
+`xlink:href`). A `srcset` is read as the HTML standard reads it, so a URL runs to the next space and
+can hold commas. An image whose every source is `cid:` or `data:` never leaves the device, is not
+asked about and loads as it is. Every other image becomes an `ImageElement` handed to the decision:
+`.load` keeps it, and `.leave` and `.tracker` remove every source attribute from it, keeping the
+element so the layout does not shift; each image answered `.tracker` counts once toward the number
+`onTrackers` receives on the main actor after each render. `allowRemoteContent` is the decision
+that answers `.tracker` for a likely beacon, `.load` for every other image when true and `.leave`
+when false. A likely beacon has declared `width` and `height` whose product is at most 25 square
+pixels, or an inline `style` giving `width`, `height`, `max-width` or `max-height` of 1px or less,
+`display:none` or `visibility:hidden`. A repeated address is not a signal, since newsletters repeat
+icons.
+
+The decision covers elements only: an SVG `feImage`, a `<video poster>`, an `<input type=image>` and
+a CSS background still load a remote image once the image exemption is on, whatever the decision.
+`blockRules` is a JSON array of WebKit content rules from the app, compiled into a list of its own
+beside Klartext's, so no rule in it can lift a block of Klartext's; WebKit applies both lists to
+every request, redirects included, which is how an app stops an image that redirects to a host it
+refuses. If `blockRules` fails to compile, the page loads with every remote load blocked and the
+failure goes to the system log. WebKit's rule regex has no alternation, so each exempt scheme is its
+own rule. If Klartext's rule list fails to compile, the view shows the message as plain text rather
+than load it ungated.
 
 The message's own scripts never run, forms do not submit, and each view gets a non-persistent data
 store, so no cookie or storage outlives it. `allowsContentJavaScript` is off, which stops the
@@ -776,4 +812,7 @@ never written to disk. See `Harness/README.md`.
 The gate is verified on the simulator by hosting `EmailHTMLView` over a message carrying a script,
 a remote stylesheet, a remote image and a remote frame: blocked, none of them load and the script
 does not run; with `allowRemoteContent`, the image loads and the rest stay blocked. The `cid:`
-inline image paints with remote content off.
+inline image paints with remote content off. The image tests serve images from a local server and
+check which were requested: a decision that loads one host's images loads only those, a tracker is
+not requested and is counted, `blockRules` stops an image the decision loads, and block rules that
+do not compile leave the page rendered with nothing requested.
