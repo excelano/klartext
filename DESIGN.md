@@ -146,6 +146,21 @@ public extension ParsedBody {
 }
 ```
 
+### Hidden elements
+
+The text an HTML body becomes, through `plainText(fromHTML:)` and both halves of `parse()`, leaves
+out what a reader of the rendered mail does not see. Before the markup is parsed, an element is cut
+with everything inside it, its own tags included, when its first `style` attribute, entities
+decoded, declares `display:none`, `visibility:hidden`, `opacity:0` or a `font-size` of zero (a
+number equal to zero once any unit or `%` is cut), or when it has the `hidden` attribute. An element
+runs from its start tag to the end tag of the same name that closes it, matched as a stack: an end
+tag closes the most recent open element of its name and every element opened after it. An element
+no end tag closes hides nothing, void elements (`area base br col embed hr img input link meta
+source track wbr`) are never opened, and markup inside comments and the contents of `script` and
+`style` opens nothing. Format characters (Unicode Cf) stay in the text. This is the rule of
+zirbe-desktop's TRUST.md ("Junk"), so a phish that follows each visible letter with a zero-size span
+holding another word reads as the word the rendered mail shows.
+
 ### Attachment model
 
 Each app builds `RawAttachmentInput` values from its own transport (Graph JSON or the MIME

@@ -27,16 +27,18 @@ enum HTMLReducer {
     ]
 
     /// Whole subtrees that never contribute visible text; dropped before walking.
-    /// Internal so the seam splitter can drop the same subtrees before it slices
-    /// the DOM into visible and quoted halves.
-    static let droppedSelector = "script, style, head, title, noscript"
+    private static let droppedSelector = "script, style, head, title, noscript"
+
+    static func document(_ html: String) -> Document? {
+        guard let document = try? SwiftSoup.parse(HiddenElements.removed(from: html)) else { return nil }
+        try? document.select(droppedSelector).remove()
+        return document
+    }
 
     static func plainText(fromHTML html: String) -> String {
-        guard let document = try? SwiftSoup.parse(html) else {
+        guard let document = document(html) else {
             return fallback(html)
         }
-        try? document.select(droppedSelector).remove()
-
         let root: Element = document.body() ?? document
         var out = ""
         render(root, into: &out)

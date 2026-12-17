@@ -22,8 +22,7 @@ enum HTMLSeam {
     /// Split `html` at the quoted-history container. Returns nil when no container
     /// marker is present, leaving the text-marker fallback to decide.
     static func split(html: String) -> (visible: String, quoted: String?)? {
-        guard let document = try? SwiftSoup.parse(html) else { return nil }
-        try? document.select(HTMLReducer.droppedSelector).remove()
+        guard let document = HTMLReducer.document(html) else { return nil }
 
         let root: Element = document.body() ?? document
         guard let block = seamBlock(in: document, root: root) else { return nil }

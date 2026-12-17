@@ -40,7 +40,7 @@ parsed.signature      // separated signature, if any
 parsed.attachments    // resolved, with accurate inline classification
 parsed.preview()      // an aggressively cleaned single-glance gist
 
-Klartext.plainText(fromHTML:)   // HTML → readable text
+Klartext.plainText(fromHTML:)   // HTML → readable text, hidden elements left out
 Klartext.replyQuoteTrailer(...) // "On <date>, <sender> wrote:" + quoted lines
 try Klartext.rewriteAnchors(in: html) { facts in .mark(after: " (host)") } // mark links before render
 try Klartext.insertLink(in: html, afterImageWithSource: src, href: url, text: host) // a link under an image
